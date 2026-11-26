@@ -75,6 +75,31 @@ export class PatientController {
     RoleCode.MEDINEXA_ADMIN,
     RoleCode.SUPER_ADMIN,
     RoleCode.MANAGER,
+  )
+  @Post('detect-duplicates')
+  async detectPotentialDuplicates(
+    @Body() body: { email?: string; phone?: string; firstName?: string; lastName?: string; dateOfBirth?: string },
+  ) {
+    return this.patientService.detectPotentialDuplicates(body);
+  }
+
+  @UseGuards(RolesGuard)
+  @Roles(RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN, RoleCode.SUPER_ADMIN)
+  @Post('merge')
+  async mergePatientRecords(
+    @Body() body: { canonicalPatientId: string; duplicatePatientId: string; verificationReason: string },
+    @Request() req: any,
+  ) {
+    return this.patientService.mergePatientRecords(body, req.user);
+  }
+
+  @UseGuards(RolesGuard)
+  @Roles(
+    RoleCode.RECEPTIONIST,
+    RoleCode.HOSPITAL_ADMIN,
+    RoleCode.MEDINEXA_ADMIN,
+    RoleCode.SUPER_ADMIN,
+    RoleCode.MANAGER,
     RoleCode.DOCTOR,
   )
   @Post('hospital-registration')

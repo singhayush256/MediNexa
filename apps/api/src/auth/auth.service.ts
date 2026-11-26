@@ -6,6 +6,7 @@ import {
   NotFoundException,
   ForbiddenException,
   ConflictException,
+  Optional,
   Logger,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -37,6 +38,7 @@ import { EmployeeStatus } from '@prisma/client';
 import { TotpService } from './totp.service';
 import { TotpCryptoService } from './totp-crypto.service';
 import { RefreshTokenService } from './refresh-token.service';
+import { PersonIdentityService } from '../common/identity/person-identity.service';
 import { RegisterVerifyTotpDto, SetupTotpVerifyDto, DisableTotpDto } from './dto/totp.dto';
 
 export function generateSecurePatientId(): string {
@@ -63,6 +65,7 @@ export class AuthService {
     private readonly totpCryptoService: TotpCryptoService,
     private readonly refreshTokenService: RefreshTokenService,
     @Inject(STORAGE_PROVIDER_TOKEN) private readonly storageProvider: IStorageProvider,
+    @Optional() private readonly personIdentityService?: PersonIdentityService,
   ) {}
 
   async register(dto: RegisterDto): Promise<AuthResponseDto> {
@@ -168,12 +171,15 @@ export class AuthService {
     const passwordHash = await bcrypt.hash(dto.password, 10);
     const defaultFacility = await this.prisma.facility.findFirst();
 
-    // Collision-resistant cryptographic patient identifier and UHID
-    const patientId = generateSecurePatientId();
+    // Collision-resistant centralized patient identifier and UHID
     const uhid = generateSecureUhid();
 
     // Atomic multi-table user creation and patient profile provisioning
     const user = await this.prisma.$transaction(async (tx) => {
+      const patientId = this.personIdentityService
+        ? await this.personIdentityService.allocateNextSequence('PATIENT_CODE', 'MNX-PAT', tx)
+        : generateSecurePatientId();
+
       const createdUser = await tx.user.create({
         data: {
           email: cleanEmail,
@@ -203,6 +209,7 @@ export class AuthService {
       await tx.patientProfile.create({
         data: {
           userId: createdUser.id,
+          patientCode: patientId,
           gender: 'OTHER',
           dateOfBirth: new Date('2000-01-01'),
           bloodGroup: 'UNKNOWN',
@@ -480,8 +487,12 @@ export class AuthService {
       throw err;
     }
     const defaultFacility = await this.prisma.facility.findFirst();
-    const patientRandom = Math.random().toString(36).substring(2, 6).toUpperCase() + Math.random().toString(36).substring(2, 6).toUpperCase();
-    const patientId = payload.role === 'PATIENT' ? `MNX-P-${patientRandom}` : undefined;
+    const patientId =
+      payload.role === 'PATIENT'
+        ? this.personIdentityService
+          ? await this.personIdentityService.allocateNextSequence('PATIENT_CODE', 'MNX-PAT')
+          : generateSecurePatientId()
+        : undefined;
 
     let staffId: string | undefined = undefined;
     if (payload.role !== 'PATIENT') {

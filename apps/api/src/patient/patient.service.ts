@@ -540,6 +540,8 @@ export class PatientService implements OnModuleInit {
         matchedProfile = await this.prisma.patientProfile.findFirst({
           where: {
             OR: [
+              { patientCode: cleanUhid },
+              { user: { patientId: cleanUhid } },
               { user: { medinexaPersonId: cleanUhid } },
               { address: { contains: cleanUhid } },
             ],
@@ -974,15 +976,18 @@ export class PatientService implements OnModuleInit {
       throw new BadRequestException(`Patient profile already exists for user ID '${resolvedUserId}'`);
     }
 
-    // Section 1: One Permanent Global MediNexa Person ID / UHID (NAME-0000-AA)
+    // Section 1: One Permanent Global MediNexa Patient Code (MNX-PAT-00000001) + Person ID (NAME-0000-AA)
     let uhid: string;
+    let patientCode: string;
     if (this.personIdentityService) {
       uhid = await this.personIdentityService.assignPersonIdToUser(resolvedUserId);
+      patientCode = await this.personIdentityService.assignPermanentPatientCode(resolvedUserId);
     } else {
       uhid = generatePersonId(userRecord.firstName || dto.firstName || 'Patient');
+      patientCode = userRecord.patientId || `MNX-PAT-${Date.now().toString(36).slice(-6).toUpperCase()}`;
       await this.prisma.user.update({
         where: { id: resolvedUserId },
-        data: { medinexaPersonId: uhid },
+        data: { medinexaPersonId: uhid, patientId: patientCode },
       }).catch(() => {});
     }
     const effectiveAddress = dto.address
@@ -992,6 +997,7 @@ export class PatientService implements OnModuleInit {
     const newProfile: any = await this.prisma.patientProfile.create({
       data: {
         userId: resolvedUserId,
+        patientCode,
         dateOfBirth: new Date(dto.dateOfBirth),
         gender: dto.gender,
         bloodGroup: dto.bloodGroup || null,
@@ -1162,5 +1168,158 @@ export class PatientService implements OnModuleInit {
     this.bedGateway?.emitPatientProfileUpdated(realtimePayload);
 
     return { ...updatedProfile, uhid };
+  }
+
+  /**
+   * Safe duplicate detection without automatic merging.
+   * Returns candidate patient matches with match reasons for authorized verification.
+   */
+  async detectPotentialDuplicates(
+    params: { email?: string; phone?: string; firstName?: string; lastName?: string; dateOfBirth?: string },
+  ) {
+    const cleanEmail = params.email?.trim().toLowerCase();
+    const cleanPhone = params.phone?.replace(/[^0-9]/g, '').slice(-10);
+
+    const orFilters: any[] = [];
+    if (cleanEmail) orFilters.push({ user: { email: { equals: cleanEmail, mode: 'insensitive' } } });
+    if (cleanPhone && cleanPhone.length >= 8) {
+      orFilters.push({ phone: { contains: cleanPhone } });
+      orFilters.push({ user: { phone: { contains: cleanPhone } } });
+    }
+    if (params.firstName && params.dateOfBirth) {
+      const dob = new Date(params.dateOfBirth);
+      if (!isNaN(dob.getTime())) {
+        orFilters.push({
+          AND: [
+            { user: { firstName: { equals: params.firstName.trim(), mode: 'insensitive' } } },
+            { dateOfBirth: dob },
+          ],
+        });
+      }
+    }
+
+    if (orFilters.length === 0) {
+      return { candidates: [], requiresVerification: false };
+    }
+
+    const matches = await this.prisma.patientProfile.findMany({
+      where: { OR: orFilters, status: { not: 'MERGED' } },
+      include: {
+        user: { select: { id: true, email: true, firstName: true, lastName: true, phone: true, patientId: true, medinexaPersonId: true } },
+      },
+      take: 10,
+    });
+
+    const candidates = matches.map((m) => {
+      const reasons: string[] = [];
+      if (cleanEmail && m.user?.email?.toLowerCase() === cleanEmail) reasons.push('EXACT_EMAIL');
+      if (cleanPhone && ((m.phone || '').includes(cleanPhone) || (m.user?.phone || '').includes(cleanPhone))) reasons.push('MATCHING_PHONE');
+      if (params.firstName && m.user?.firstName?.toLowerCase() === params.firstName.trim().toLowerCase()) reasons.push('NAME_AND_DOB');
+
+      return {
+        patientProfileId: m.id,
+        patientCode: m.patientCode || m.user?.patientId || null,
+        medinexaPersonId: m.user?.medinexaPersonId || null,
+        fullName: `${m.user?.firstName || ''} ${m.user?.lastName || ''}`.trim(),
+        email: m.user?.email,
+        phone: m.phone || m.user?.phone,
+        dateOfBirth: m.dateOfBirth,
+        matchReasons: reasons,
+      };
+    });
+
+    return {
+      candidates,
+      requiresVerification: candidates.length > 0,
+      policy: 'POTENTIAL_DUPLICATES_REQUIRE_AUTHORIZED_VERIFICATION_BEFORE_MERGE',
+    };
+  }
+
+  /**
+   * Authorized, auditable patient record merge preserving canonical Patient Code and all historical clinical records.
+   */
+  async mergePatientRecords(
+    dto: { canonicalPatientId: string; duplicatePatientId: string; verificationReason: string },
+    requestingUser: any,
+  ) {
+    const roleCode = requestingUser?.roleCode || requestingUser?.role?.code || requestingUser?.role;
+    if (![RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN, RoleCode.SUPER_ADMIN].includes(roleCode)) {
+      throw new ForbiddenException('Only Hospital Admin or Super Admin can merge verified patient records.');
+    }
+    if (!dto.canonicalPatientId || !dto.duplicatePatientId || dto.canonicalPatientId === dto.duplicatePatientId) {
+      throw new BadRequestException('Two distinct patient IDs are required to merge.');
+    }
+    if (!dto.verificationReason || dto.verificationReason.trim().length < 5) {
+      throw new BadRequestException('Explicit identity verification reason is required to merge patient records.');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const canonical = await tx.patientProfile.findUnique({
+        where: { id: dto.canonicalPatientId },
+        include: { user: true },
+      });
+      const duplicate = await tx.patientProfile.findUnique({
+        where: { id: dto.duplicatePatientId },
+        include: { user: true },
+      });
+
+      if (!canonical || !duplicate) {
+        throw new NotFoundException('Canonical or duplicate patient profile not found.');
+      }
+
+      const canonicalCode =
+        canonical.patientCode ||
+        canonical.user?.patientId ||
+        (this.personIdentityService
+          ? await this.personIdentityService.assignPermanentPatientCode(canonical.userId, canonical.id, tx)
+          : `MNX-PAT-${canonical.id.slice(0, 8).toUpperCase()}`);
+
+      // Reassign clinical, appointment, pharmacy, lab, bed, admission, and insurance records safely
+      await tx.appointment.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } });
+      await tx.clinicalEncounter.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } });
+      await tx.prescription.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } });
+      await tx.labOrder.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } });
+      await tx.labResult.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } });
+      await tx.radiologyOrder.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } });
+      await tx.admission.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } });
+      await tx.bedReservation.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } });
+      await tx.bedBooking.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } });
+      await tx.insurancePolicy.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } });
+      await tx.insuranceClaim.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } });
+      await tx.medicationReminder.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } });
+      await tx.vitalSign.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } });
+      await tx.diagnosis.updateMany({ where: { patientId: duplicate.id }, data: { patientId: canonical.id } });
+
+      // Mark duplicate as MERGED while preserving legacy alias reference (never delete history)
+      await tx.patientProfile.update({
+        where: { id: duplicate.id },
+        data: {
+          status: 'MERGED',
+          address: `[MERGED_INTO:${canonicalCode}] ${duplicate.address || ''}`.trim(),
+        },
+      });
+
+      await this.auditService.logPhiAccess({
+        userId: requestingUser.id,
+        role: roleCode,
+        facilityId: requestingUser.facilityId,
+        action: 'PATIENT_RECORDS_MERGED',
+        resource: `patient:${canonical.id}`,
+        details: {
+          canonicalPatientId: canonical.id,
+          canonicalCode,
+          duplicatePatientId: duplicate.id,
+          legacyDuplicateCode: duplicate.patientCode || duplicate.user?.patientId || null,
+          verificationReason: dto.verificationReason,
+        },
+      });
+
+      return {
+        merged: true,
+        canonicalPatientId: canonical.id,
+        canonicalPatientCode: canonicalCode,
+        mergedDuplicateId: duplicate.id,
+      };
+    });
   }
 }

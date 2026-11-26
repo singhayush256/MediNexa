@@ -45,6 +45,22 @@ export class PharmacyController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Get('patient-lookup/:patientCode')
+  async lookupPatientPrescriptions(@Param('patientCode') patientCode: string, @Req() req: any) {
+    return this.pharmacyService.lookupPatientPrescriptionsByCode(patientCode, req.user);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('prescriptions/:id/discontinue')
+  async discontinuePrescription(
+    @Param('id') id: string,
+    @Body('reason') reason: string,
+    @Req() req: any,
+  ) {
+    return this.pharmacyService.discontinuePrescription(id, reason, req.user);
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Get('orders/:id')
   async getOrderById(@Param('id') id: string, @Req() req: any) {
     return this.pharmacyService.getOrderById(id, req.user);

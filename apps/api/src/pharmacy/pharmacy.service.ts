@@ -1162,4 +1162,138 @@ export class PharmacyService {
       ],
     };
   }
+
+  /**
+   * Patient-code scoped Pharmacy Lookup (MNX-PAT-... / medinexaPersonId).
+   * Enforces privacy: returns ONLY identity verification summary and authorized active prescriptions/orders.
+   */
+  async lookupPatientPrescriptionsByCode(patientCode: string, user: any) {
+    this.checkRole(
+      user,
+      [RoleCode.PHARMACY_STAFF, RoleCode.PHARMACIST, RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN],
+      'Only authorized pharmacy staff can look up patient prescriptions.',
+    );
+
+    const cleanCode = (patientCode || '').trim();
+    if (!cleanCode) {
+      throw new BadRequestException('Patient code is required.');
+    }
+
+    const patient = await this.prisma.patientProfile.findFirst({
+      where: {
+        OR: [
+          { patientCode: cleanCode },
+          { user: { patientId: cleanCode } },
+          { user: { medinexaPersonId: cleanCode } },
+          { id: cleanCode },
+        ],
+      },
+      include: {
+        user: { select: { firstName: true, lastName: true, phone: true, patientId: true, medinexaPersonId: true } },
+      },
+    });
+
+    if (!patient) {
+      throw new NotFoundException(`No patient found for Patient Code '${cleanCode}'.`);
+    }
+
+    const facilityId = user.facilityId;
+    const roleCode = user?.roleCode || user?.role?.code || user?.role || '';
+    const isSuperAdmin = [RoleCode.MEDINEXA_ADMIN, RoleCode.SUPER_ADMIN].includes(roleCode as RoleCode);
+
+    const [prescriptions, medicationOrders] = await Promise.all([
+      this.prisma.prescription.findMany({
+        where: {
+          patientId: patient.id,
+          ...(facilityId && !isSuperAdmin ? { facilityId } : {}),
+          status: { in: ['ISSUED', 'PARTIALLY_DISPENSED', 'DISPENSED'] },
+        },
+        include: {
+          doctor: { include: { user: { select: { firstName: true, lastName: true } } } },
+          items: { include: { medication: true, dispenses: true } },
+        },
+        orderBy: { prescribedAt: 'desc' },
+      }),
+      this.prisma.medicationOrder.findMany({
+        where: {
+          patientId: patient.id,
+          ...(facilityId && !isSuperAdmin ? { facilityId } : {}),
+        },
+        include: {
+          items: true,
+          doctor: { include: { user: { select: { firstName: true, lastName: true } } } },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+
+    const rawPhone = patient.phone || patient.user?.phone || '';
+    const maskedPhone = rawPhone.length >= 4 ? `******${rawPhone.slice(-4)}` : 'Verified';
+
+    return {
+      patientVerification: {
+        patientId: patient.id,
+        patientCode: patient.patientCode || patient.user?.patientId || cleanCode,
+        medinexaPersonId: patient.user?.medinexaPersonId || null,
+        fullName: `${patient.user?.firstName || ''} ${patient.user?.lastName || ''}`.trim(),
+        maskedPhone,
+        gender: patient.gender,
+      },
+      prescriptions,
+      medicationOrders,
+    };
+  }
+
+  /**
+   * Doctor-authorized prescription discontinuation.
+   * Preserves previous prescription version & historical adherence; cancels only future active reminders.
+   */
+  async discontinuePrescription(prescriptionId: string, reason: string, user: any) {
+    this.checkRole(
+      user,
+      [RoleCode.DOCTOR, RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN],
+      'Only prescribing doctors or administrators can discontinue a prescription.',
+    );
+
+    const rx = await this.prisma.prescription.findUnique({
+      where: { id: prescriptionId },
+      include: { items: true },
+    });
+    if (!rx) throw new NotFoundException(`Prescription '${prescriptionId}' not found.`);
+    this.checkFacilityIsolation(rx.facilityId, user);
+
+    return this.prisma.$transaction(async (tx) => {
+      const existingAmendments = await tx.prescriptionAmendment.count({ where: { prescriptionId } });
+      await tx.prescriptionAmendment.create({
+        data: {
+          prescriptionId,
+          amendmentNumber: existingAmendments + 1,
+          reason: reason || 'Discontinued by prescribing clinician',
+          createdBy: user.id || user.userId,
+        },
+      });
+
+      const updatedRx = await tx.prescription.update({
+        where: { id: prescriptionId },
+        data: { status: 'CANCELLED' as any },
+      });
+
+      const itemIds = rx.items.map((i) => i.id);
+      if (itemIds.length > 0) {
+        await tx.medicationReminder.updateMany({
+          where: {
+            prescriptionItemId: { in: itemIds },
+            status: 'ACTIVE' as any,
+          },
+          data: { status: 'CANCELLED' as any },
+        });
+      }
+
+      return {
+        discontinued: true,
+        prescription: updatedRx,
+        historicalAdherencePreserved: true,
+      };
+    });
+  }
 }

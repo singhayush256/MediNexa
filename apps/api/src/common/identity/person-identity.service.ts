@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import {
   Injectable,
   Logger,
@@ -58,8 +59,104 @@ export class PersonIdentityService implements OnModuleInit {
   async onModuleInit() {
     try {
       await this.migrateExistingUsers();
+      await this.backfillMissingPatientCodes();
     } catch (e: any) {
       this.logger.warn(`Initial Person ID migration notice: ${e?.message || e}`);
+    }
+  }
+
+  /**
+   * Atomically allocates the next globally unique sequence code using database SequenceCounter.
+   * Format: e.g. MNX-PAT-00000001 or MNX-APT-00000001.
+   * Never reuses cancelled/deleted numbers and is concurrency-safe inside transactions.
+   */
+  async allocateNextSequence(
+    counterName: 'PATIENT_CODE' | 'APPOINTMENT_NUMBER',
+    prefix: string,
+    tx?: any,
+  ): Promise<string> {
+    const db = tx || this.prisma;
+    try {
+      if (db?.sequenceCounter?.upsert) {
+        const counter = await db.sequenceCounter.upsert({
+          where: { name: counterName },
+          update: { value: { increment: 1 } },
+          create: { name: counterName, value: 1 },
+        });
+        return `${prefix}-${String(counter.value).padStart(8, '0')}`;
+      }
+    } catch (err: any) {
+      this.logger.warn(`SequenceCounter fallback for ${counterName}: ${err?.message || err}`);
+    }
+    // Collision-resistant cryptographic fallback if sequence_counters table is not yet migrated
+    const entropy = crypto.randomBytes(4).toString('hex').toUpperCase();
+    const timePart = Date.now().toString(36).slice(-4).toUpperCase();
+    return `${prefix}-${timePart}${entropy}`;
+  }
+
+  /**
+   * Assigns one permanent, lifetime MediNexa Patient Code (MNX-PAT-00000001)
+   * to both User.patientId and PatientProfile.patientCode.
+   * Idempotent: if already assigned, never changes it.
+   */
+  async assignPermanentPatientCode(
+    userId: string,
+    patientProfileId?: string,
+    tx?: any,
+  ): Promise<string> {
+    const db = tx || this.prisma;
+    const user = await db.user.findUnique({
+      where: { id: userId },
+      select: { id: true, patientId: true },
+    });
+
+    let existingCode = user?.patientId || null;
+    if (!existingCode && patientProfileId) {
+      const profile = await db.patientProfile.findUnique({
+        where: { id: patientProfileId },
+        select: { patientCode: true },
+      });
+      existingCode = profile?.patientCode || null;
+    }
+
+    const permanentCode =
+      existingCode && existingCode.trim().length > 0
+        ? existingCode.trim()
+        : await this.allocateNextSequence('PATIENT_CODE', 'MNX-PAT', db);
+
+    if (user && user.patientId !== permanentCode) {
+      await db.user.update({
+        where: { id: userId },
+        data: { patientId: permanentCode },
+      }).catch(() => {});
+    }
+
+    if (patientProfileId) {
+      await db.patientProfile.update({
+        where: { id: patientProfileId },
+        data: { patientCode: permanentCode },
+      }).catch(() => {});
+    }
+
+    return permanentCode;
+  }
+
+  /**
+   * Safely backfills permanent patientCode on legacy PatientProfile rows without overwriting existing IDs.
+   */
+  async backfillMissingPatientCodes(): Promise<void> {
+    try {
+      const missingProfiles = await this.prisma.patientProfile.findMany({
+        where: { patientCode: null },
+        include: { user: { select: { id: true, patientId: true } } },
+        take: 100,
+      });
+
+      for (const profile of missingProfiles) {
+        await this.assignPermanentPatientCode(profile.userId, profile.id);
+      }
+    } catch {
+      // Safe no-op if schema hasn't been pushed to this DB yet
     }
   }
 

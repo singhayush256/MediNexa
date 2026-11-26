@@ -53,6 +53,13 @@ export class LabController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleCode.DOCTOR, RoleCode.NURSE, RoleCode.LAB_STAFF, RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN)
+  @Get('lab/patient-lookup/:patientCode')
+  async lookupPatientOrders(@Param('patientCode') patientCode: string, @Request() req: any) {
+    return this.labService.lookupPatientOrdersByCode(patientCode, req.user);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleCode.DOCTOR, RoleCode.NURSE, RoleCode.LAB_STAFF, RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN)
   @Get('encounters/:id/lab-orders')
   async getEncounterLabOrders(@Param('id') encounterId: string) {
     return this.labService.getEncounterLabOrders(encounterId);

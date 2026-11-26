@@ -419,7 +419,7 @@ export class LabService {
       );
 
       if (allVerified) {
-        await tx.labOrder.update({
+        const updatedOrder = await tx.labOrder.update({
           where: { id: orderId },
           data: {
             status: LabOrderStatus.COMPLETED,
@@ -427,11 +427,92 @@ export class LabService {
             verifiedAt: new Date(),
             verifiedBy: requestingUser.id,
           },
+          include: {
+            patient: { select: { userId: true } },
+          },
         });
+
+        if (updatedOrder.patient?.userId) {
+          await tx.notification.create({
+            data: {
+              userId: updatedOrder.patient.userId,
+              type: 'LAB_RESULT_READY' as any,
+              title: 'Laboratory Report Ready',
+              message: 'Your laboratory report is ready to view in MediNexa.',
+              entityType: 'LabOrder',
+              entityId: updatedOrder.id,
+            },
+          }).catch(() => null);
+        }
       }
 
       return updatedResult;
     });
+  }
+
+  /**
+   * Patient-code scoped Laboratory Order Lookup (MNX-PAT-... / medinexaPersonId).
+   * Returns only pending/authorized lab orders for the staff member's facility.
+   */
+  async lookupPatientOrdersByCode(patientCode: string, requestingUser: any) {
+    const userRole = this.getUserRole(requestingUser);
+    if (![RoleCode.LAB_STAFF, RoleCode.DOCTOR, RoleCode.NURSE, RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN].includes(userRole as RoleCode)) {
+      throw new ForbiddenException('Only authorized laboratory or clinical staff can look up lab orders.');
+    }
+
+    const cleanCode = (patientCode || '').trim();
+    if (!cleanCode) {
+      throw new BadRequestException('Patient code is required.');
+    }
+
+    const patient = await this.prisma.patientProfile.findFirst({
+      where: {
+        OR: [
+          { patientCode: cleanCode },
+          { user: { patientId: cleanCode } },
+          { user: { medinexaPersonId: cleanCode } },
+          { id: cleanCode },
+        ],
+      },
+      include: {
+        user: { select: { firstName: true, lastName: true, phone: true, patientId: true, medinexaPersonId: true } },
+      },
+    });
+
+    if (!patient) {
+      throw new NotFoundException(`No patient found for Patient Code '${cleanCode}'.`);
+    }
+
+    const facilityId = requestingUser.facilityId;
+    const isSuperAdmin = userRole === RoleCode.MEDINEXA_ADMIN || userRole === RoleCode.SUPER_ADMIN;
+
+    const orders = await this.prisma.labOrder.findMany({
+      where: {
+        patientId: patient.id,
+        ...(facilityId && !isSuperAdmin ? { facilityId } : {}),
+      },
+      include: {
+        items: { include: { labTest: true, results: true } },
+        doctor: { include: { user: { select: { firstName: true, lastName: true } } } },
+        specimens: true,
+      },
+      orderBy: { orderedAt: 'desc' },
+    });
+
+    const rawPhone = patient.phone || patient.user?.phone || '';
+    const maskedPhone = rawPhone.length >= 4 ? `******${rawPhone.slice(-4)}` : 'Verified';
+
+    return {
+      patientVerification: {
+        patientId: patient.id,
+        patientCode: patient.patientCode || patient.user?.patientId || cleanCode,
+        medinexaPersonId: patient.user?.medinexaPersonId || null,
+        fullName: `${patient.user?.firstName || ''} ${patient.user?.lastName || ''}`.trim(),
+        maskedPhone,
+        gender: patient.gender,
+      },
+      orders,
+    };
   }
 
   async amendLabResult(resultId: string, dto: RecordLabResultDto & { reason: string }, requestingUser: any) {

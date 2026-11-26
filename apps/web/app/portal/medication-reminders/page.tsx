@@ -155,8 +155,10 @@ export default function PatientMedicationRemindersPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
+      const localTz = typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'Asia/Kolkata';
+      const localDateKey = getLocalDateKey();
       const [todayRes, missedRes, upcomingRes, analyticsRes, rxRes, notifRes] = await Promise.all([
-        apiFetch<TodaySchedule>('/medication-reminders/today'),
+        apiFetch<TodaySchedule>(`/medication-reminders/today?date=${encodeURIComponent(localDateKey)}&tz=${encodeURIComponent(localTz)}`),
         apiFetch<any>('/medication-reminders/missed'),
         apiFetch<any>('/medication-reminders/upcoming'),
         apiFetch<Analytics>('/medication-reminders/analytics'),

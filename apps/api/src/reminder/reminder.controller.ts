@@ -89,12 +89,17 @@ export class ReminderController {
    * Get Today's schedule grouped by Morning, Afternoon, Evening, Night
    */
   @Get('today')
-  async getTodayReminders(@Query('patientId') patientId: string, @Request() req: any) {
+  async getTodayReminders(
+    @Query('patientId') patientId: string,
+    @Query('date') date: string,
+    @Query('tz') tz: string,
+    @Request() req: any,
+  ) {
     const targetPatientId = patientId || (req.user.patientProfile ? req.user.patientProfile.id : null);
     if (!targetPatientId) {
       throw new ForbiddenException('patientId is required for clinical staff or user must be a registered patient');
     }
-    return this.reminderService.getTodaySchedule(targetPatientId, req.user);
+    return this.reminderService.getTodaySchedule(targetPatientId, req.user, { date, tz });
   }
 
   /**

@@ -613,7 +613,42 @@ export class ReminderService {
    * Get Today's Schedule for patient, with slot categorization (Morning, Afternoon, Evening, Night)
    * and action status (PENDING, TAKEN, SKIPPED, MISSED).
    */
-  async getTodaySchedule(patientId: string, requestingUser: any) {
+  /**
+   * Helper: Resolves YYYY-MM-DD calendar date in the patient's configured timezone (defaults to Asia/Kolkata)
+   * so midnight rollover at 12:00 AM local time cleanly transitions to the new day without deleting history.
+   */
+  private resolveLocalDateRange(dateStr?: string, timeZone: string = 'Asia/Kolkata'): {
+    localDate: string;
+    timezone: string;
+    todayStart: Date;
+    todayEnd: Date;
+  } {
+    let validTz = timeZone;
+    let localDate = dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? dateStr : '';
+    if (!localDate) {
+      try {
+        localDate = new Intl.DateTimeFormat('en-CA', {
+          timeZone: validTz,
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(new Date());
+      } catch {
+        validTz = 'UTC';
+        localDate = new Date().toISOString().slice(0, 10);
+      }
+    }
+    const [y, m, d] = localDate.split('-').map(Number);
+    const todayStart = new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0));
+    const todayEnd = new Date(Date.UTC(y, m - 1, d, 23, 59, 59, 999));
+    return { localDate, timezone: validTz, todayStart, todayEnd };
+  }
+
+  async getTodaySchedule(
+    patientId: string,
+    requestingUser: any,
+    options?: { date?: string; tz?: string },
+  ) {
     let targetPatientId = patientId;
     if (patientId === 'me') {
       if (!requestingUser.patientProfile) {
@@ -626,9 +661,10 @@ export class ReminderService {
       throw new ForbiddenException('Patients can only access their own medication schedule');
     }
 
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
-    const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    const { localDate, timezone, todayStart, todayEnd } = this.resolveLocalDateRange(
+      options?.date,
+      options?.tz || 'Asia/Kolkata',
+    );
 
     // Find all active reminders valid for today
     let reminders: any[] = [];
@@ -744,7 +780,9 @@ export class ReminderService {
         const commStatus = await this.getMedicineCommunicationStatus(targetPatientId);
         const isCommActive = commStatus.enabled;
         const timeSlot = this.getTimeSlot(rem.scheduledTime || rem.reminderTime || '08:00 AM');
-        const currentHour = now.getHours();
+        const currentHour = Number(
+          new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', hour12: false }).format(new Date()),
+        );
         const isOverdue =
           isCommActive &&
           ((timeSlot === 'MORNING' && currentHour >= 14) ||
@@ -787,6 +825,8 @@ export class ReminderService {
 
     return {
       ...groups,
+      localDate,
+      timezone,
       communicationStatus: patientCommStatus,
     };
   }

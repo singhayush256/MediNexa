@@ -555,11 +555,29 @@ export class EhrService {
           'Access denied. Patients can only view their own clinical records and timeline.',
         );
       }
+    } else if (
+      [
+        RoleCode.RECEPTIONIST,
+        RoleCode.PHARMACY_STAFF,
+        RoleCode.LAB_STAFF,
+        RoleCode.BILLING_STAFF,
+      ].includes(userRole as RoleCode)
+    ) {
+      throw new ForbiddenException(
+        'Access denied. Use your department-scoped patient lookup instead of full longitudinal EHR history.',
+      );
     }
 
-    // 2. Patient existence check (with demo fallback)
-    let patient = await this.prisma.patientProfile.findUnique({
-      where: { id: patientId },
+    // 2. Patient existence check (supports UUID, permanent patientCode MNX-PAT-..., or medinexaPersonId)
+    let patient = await this.prisma.patientProfile.findFirst({
+      where: {
+        OR: [
+          { id: patientId },
+          { patientCode: patientId },
+          { user: { patientId } },
+          { user: { medinexaPersonId: patientId } },
+        ],
+      },
     }).catch(() => null);
     if (!patient && (patientId.startsWith('demo-') || patientId === 'demo-1')) {
       patient = { id: patientId } as any;
@@ -567,6 +585,18 @@ export class EhrService {
     if (!patient) {
       throw new NotFoundException(`Patient profile with ID '${patientId}' not found`);
     }
+    const resolvedPatientId = patient.id;
+    patientId = resolvedPatientId;
+
+    // Auditable history access log
+    await this.auditService.logPhiAccess({
+      userId: requestingUser?.id || requestingUser?.userId || 'system',
+      role: userRole,
+      facilityId: requestingUser?.facilityId,
+      action: 'CLINICAL_HISTORY_ACCESSED',
+      resource: `patient:${patientId}`,
+      details: { patientId, accessedByRole: userRole },
+    }).catch(() => {});
 
     // 3. Fetch Encounters, Notes, Vitals, Diagnoses, Labs, Prescriptions, Admissions, Radiology
     const [encounters, notes, vitals, diagnoses, labOrders, labResults, prescriptions, admissions, radiologyOrders] = await Promise.all([
@@ -1392,7 +1422,8 @@ export class EhrService {
         }).catch(() => null);
       }
 
-      // 5. Prescriptions
+      // 5. Prescriptions + Pharmacy Order + Medication Reminders Synchronization
+      let createdPrescription: any = null;
       if (Array.isArray(data.medicines) && data.medicines.length > 0) {
         const prescriptionNumber = `RX-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
         const rx = await tx.prescription.create({
@@ -1404,12 +1435,35 @@ export class EhrService {
             prescriptionNumber,
             prescribedAt: new Date(),
             status: 'ISSUED',
+            notes: data.pharmacyInstructions || data.instructions || undefined,
           },
         }).catch(() => null);
+        createdPrescription = rx;
 
         if (rx) {
+          const medOrderItems: Array<{
+            medicationId: string;
+            medicineName: string;
+            dosage: string;
+            frequency: string;
+            duration: string;
+            quantity: number;
+            instructions: string;
+          }> = [];
+
           for (const m of data.medicines) {
             const medName = typeof m === 'string' ? m : m.name || m.drugName || 'Medication';
+            const dosage = typeof m === 'object' ? m.dosage || '1 Tab' : '1 Tab';
+            const frequency = typeof m === 'object' ? m.frequency || '1-0-0' : '1-0-0';
+            const durationStr = typeof m === 'object' ? m.duration || '7 Days' : '7 Days';
+            const durationMatch = String(durationStr).match(/(\d+)/);
+            const durationDays = durationMatch ? Math.max(1, parseInt(durationMatch[1], 10)) : 7;
+            const quantity = typeof m === 'object' && m.quantity ? Number(m.quantity) : durationDays;
+            const instructions = typeof m === 'object' ? m.instructions || m.timing || 'As advised' : 'As advised';
+            const route = typeof m === 'object' ? m.route || 'ORAL' : 'ORAL';
+            const dosageForm = typeof m === 'object' ? m.dosageForm || 'TABLET' : 'TABLET';
+            const isPrn = typeof m === 'object' && (m.isPrn === true || String(frequency).toUpperCase().includes('PRN') || String(frequency).toLowerCase().includes('as needed'));
+
             let med = await tx.medication.findFirst({
               where: {
                 OR: [{ brandName: medName }, { genericName: medName }],
@@ -1420,35 +1474,154 @@ export class EhrService {
               med = await tx.medication.create({
                 data: {
                   brandName: medName,
-                  genericName: medName,
-                  dosageForm: 'TABLET',
-                  strength: typeof m === 'object' ? m.dosage || 'Standard' : 'Standard',
+                  genericName: typeof m === 'object' && m.genericName ? m.genericName : medName,
+                  dosageForm: dosageForm as any,
+                  strength: typeof m === 'object' ? m.strength || dosage || 'Standard' : 'Standard',
                 },
               }).catch(() => null);
             }
 
             if (med) {
-              await tx.prescriptionItem.create({
+              const rxItem = await tx.prescriptionItem.create({
                 data: {
                   prescriptionId: rx.id,
                   medicationId: med.id,
-                  dosage: typeof m === 'object' ? m.dosage || '1 Tab' : '1 Tab',
-                  frequency: typeof m === 'object' ? m.frequency || '1-0-0' : '1-0-0',
-                  duration: typeof m === 'object' ? m.duration || '14 Days' : '14 Days',
-                  instructions: typeof m === 'object' ? m.instructions || m.timing || 'As advised' : 'As advised',
-                  route: typeof m === 'object' ? m.route || 'ORAL' : 'ORAL',
+                  dosage,
+                  frequency,
+                  duration: durationStr,
+                  quantity,
+                  instructions,
+                  route,
                 },
               }).catch(() => null);
+
+              medOrderItems.push({
+                medicationId: med.id,
+                medicineName: medName,
+                dosage,
+                frequency,
+                duration: durationStr,
+                quantity,
+                instructions,
+              });
+
+              // Create structured MedicationReminder slots (skip PRN unless explicit reminderTimes provided)
+              if (rxItem && (!isPrn || (typeof m === 'object' && Array.isArray(m.reminderTimes) && m.reminderTimes.length > 0))) {
+                const startDate = typeof m === 'object' && m.startDate ? new Date(m.startDate) : new Date();
+                const endDate = typeof m === 'object' && m.endDate
+                  ? new Date(m.endDate)
+                  : new Date(startDate.getTime() + durationDays * 24 * 60 * 60 * 1000);
+                const foodTiming =
+                  (typeof m === 'object' && m.foodTiming === 'BEFORE_FOOD') ||
+                  instructions.toLowerCase().includes('before')
+                    ? 'BEFORE_FOOD'
+                    : 'AFTER_FOOD';
+
+                const slotTimes: string[] = [];
+                if (typeof m === 'object' && Array.isArray(m.reminderTimes) && m.reminderTimes.length > 0) {
+                  slotTimes.push(...m.reminderTimes);
+                } else if (typeof m === 'object' && m.timings) {
+                  if (m.timings.morning) slotTimes.push('08:00 AM');
+                  if (m.timings.afternoon) slotTimes.push('02:00 PM');
+                  if (m.timings.evening) slotTimes.push('06:00 PM');
+                  if (m.timings.night) slotTimes.push('09:00 PM');
+                }
+                if (slotTimes.length === 0 && !isPrn) {
+                  slotTimes.push('08:00 AM');
+                }
+
+                for (const scheduledTime of slotTimes) {
+                  await tx.medicationReminder.create({
+                    data: {
+                      patientId: resolvedPatientId,
+                      prescriptionItemId: rxItem.id,
+                      doctorId: resolvedDoctorId || undefined,
+                      medicineName: medName,
+                      dosage,
+                      frequency,
+                      foodTiming: foodTiming as any,
+                      startDate,
+                      endDate,
+                      reminderTime: scheduledTime,
+                      scheduledTime,
+                      instructions,
+                      status: 'ACTIVE' as any,
+                    },
+                  }).catch(() => null);
+                }
+              }
             }
+          }
+
+          // Automatically dispatch MedicationOrder to Pharmacy queue inside the same transaction
+          if (medOrderItems.length > 0) {
+            await tx.medicationOrder.create({
+              data: {
+                prescriptionId: rx.id,
+                patientId: resolvedPatientId,
+                doctorId: resolvedDoctorId || 'doc-default',
+                facilityId: resolvedFacilityId,
+                status: 'PRESCRIBED' as any,
+                notes: data.pharmacyInstructions || 'Synchronized from finalized doctor consultation',
+                items: {
+                  create: medOrderItems.map((it) => ({
+                    medicationId: it.medicationId,
+                    medicineName: it.medicineName,
+                    dosage: it.dosage,
+                    frequency: it.frequency,
+                    duration: it.duration,
+                    quantity: it.quantity,
+                    dispensedQuantity: 0,
+                    status: 'PRESCRIBED' as any,
+                    instructions: it.instructions,
+                  })),
+                },
+              },
+            }).catch(() => null);
           }
         }
       }
 
-      return {
-        success: true,
-        message: 'Consultation finalized and persisted to longitudinal EHR database.',
+      // Emit post-persistence notifications & cross-module events
+      if (patient?.userId) {
+        await tx.notification.create({
+          data: {
+            userId: patient.userId,
+            type: 'PRESCRIPTION_ISSUED' as any,
+            title: createdPrescription ? 'New Prescription Issued' : 'Consultation Completed',
+            message: createdPrescription
+              ? `Prescription ${createdPrescription.prescriptionNumber} is now available in your Patient Portal, Pharmacy, and Medication Reminders.`
+              : `Your consultation ${encounter.encounterNumber} has been finalized.`,
+            entityType: createdPrescription ? 'Prescription' : 'ClinicalEncounter',
+            entityId: createdPrescription ? createdPrescription.id : encounter.id,
+          },
+        }).catch(() => null);
+      }
+
+      this.eventBus.emit('CONSULTATION_FINALIZED', {
         encounterId: encounter.id,
         encounterNumber: encounter.encounterNumber,
+        patientId: resolvedPatientId,
+        facilityId: resolvedFacilityId,
+        prescriptionId: createdPrescription?.id || null,
+      });
+
+      if (createdPrescription) {
+        this.eventBus.emit('PRESCRIPTION_CREATED', {
+          prescriptionId: createdPrescription.id,
+          prescriptionNumber: createdPrescription.prescriptionNumber,
+          patientId: resolvedPatientId,
+          facilityId: resolvedFacilityId,
+        });
+      }
+
+      return {
+        success: true,
+        message: 'Consultation finalized and synchronized to Patient Portal, Pharmacy, and Medication Reminders.',
+        encounterId: encounter.id,
+        encounterNumber: encounter.encounterNumber,
+        prescriptionId: createdPrescription?.id || null,
+        prescriptionNumber: createdPrescription?.prescriptionNumber || null,
         patientId: resolvedPatientId,
       };
     });

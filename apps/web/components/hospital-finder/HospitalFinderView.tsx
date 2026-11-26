@@ -37,7 +37,7 @@ export function HospitalFinderView({ isPublic = false }: HospitalFinderViewProps
   const [isLocating, setIsLocating] = useState<boolean>(false);
   const [locationName, setLocationName] = useState<string>('Knowledge Park II, Greater Noida');
 
-  const [radiusKm, setRadiusKm] = useState<number>(25);
+  const [radiusKm, setRadiusKm] = useState<number>(60);
   const [selectedBedType, setSelectedBedType] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [hospitals, setHospitals] = useState<NearbyHospitalDto[]>([]);

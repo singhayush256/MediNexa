@@ -4,8 +4,10 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  Optional,
   Logger,
 } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreateAppointmentDto,
@@ -22,6 +24,7 @@ import {
 import { ModifyAppointmentDto } from './dto/modify-appointment.dto';
 import { NotificationService } from '../notification/notification.service';
 import { AuditService } from '../audit/audit.service';
+import { PersonIdentityService } from '../common/identity/person-identity.service';
 
 @Injectable()
 export class AppointmentService {
@@ -31,6 +34,7 @@ export class AppointmentService {
     private readonly prisma: PrismaService,
     private readonly notificationService: NotificationService,
     private readonly auditService: AuditService,
+    @Optional() private readonly personIdentityService?: PersonIdentityService,
   ) {}
 
   // =========================================================================
@@ -314,6 +318,37 @@ export class AppointmentService {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
+        const idempotencyKey = (dto as any).idempotencyKey;
+        if (idempotencyKey) {
+          const existingByIdem = await tx.appointment.findUnique({
+            where: { idempotencyKey },
+            include: {
+              patient: { include: { user: true } },
+              doctor: { include: { user: true } },
+              facility: true,
+              department: true,
+            },
+          });
+          if (existingByIdem) return existingByIdem;
+        }
+
+        // Resolve patientId if caller passed permanent patientCode (MNX-PAT-...) or medinexaPersonId
+        let resolvedPatientId = dto.patientId!;
+        const patientByCode = await tx.patientProfile.findFirst({
+          where: {
+            OR: [
+              { id: resolvedPatientId },
+              { patientCode: resolvedPatientId },
+              { user: { patientId: resolvedPatientId } },
+              { user: { medinexaPersonId: resolvedPatientId } },
+            ],
+          },
+          select: { id: true },
+        });
+        if (patientByCode) {
+          resolvedPatientId = patientByCode.id;
+        }
+
         // Check existing booking for same doctor, date & start time inside transaction
         const existing = await tx.appointment.findFirst({
           where: {
@@ -330,15 +365,23 @@ export class AppointmentService {
           );
         }
 
-        const dateCode = dto.appointmentDate.replace(/-/g, '');
         const isEmergency = dto.type === AppointmentType.EMERGENCY;
-        const prefix = isEmergency ? 'APT-EMG' : 'APT';
-        const appointmentNumber = `${prefix}-${dateCode}-${Math.floor(1000 + Math.random() * 9000)}`;
+        const appointmentNumber = this.personIdentityService
+          ? await this.personIdentityService.allocateNextSequence('APPOINTMENT_NUMBER', 'MNX-APT', tx)
+          : `MNX-APT-${dto.appointmentDate.replace(/-/g, '')}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+        const bookingSource =
+          (dto as any).bookingSource ||
+          (isEmergency
+            ? 'EMERGENCY'
+            : roleCode === RoleCode.RECEPTIONIST
+            ? 'RECEPTION_WALK_IN'
+            : 'ONLINE_PORTAL');
 
         const appt: any = await tx.appointment.create({
           data: {
             appointmentNumber,
-            patientId: dto.patientId!,
+            patientId: resolvedPatientId,
             doctorId: dto.doctorId,
             facilityId: dto.facilityId!,
             departmentId: dto.departmentId!,
@@ -348,6 +391,8 @@ export class AppointmentService {
             endTime: dto.endTime,
             type: dto.type || AppointmentType.CONSULTATION,
             status: isEmergency ? AppointmentStatus.CONFIRMED : AppointmentStatus.REQUESTED,
+            bookingSource,
+            idempotencyKey: idempotencyKey || undefined,
             reason: dto.reason,
             notes: dto.notes ? `${dto.notes}${isEmergency ? ' [HIGH PRIORITY EMERGENCY]' : ''}` : (isEmergency ? '[HIGH PRIORITY EMERGENCY]' : undefined),
           },
@@ -1153,28 +1198,32 @@ export class AppointmentService {
     const endHour = slotMin + 30 >= 60 ? slotHour + 1 : slotHour;
     const endTime = `${endHour.toString().padStart(2, '0')}:${endMin.toString().padStart(2, '0')}`;
 
-    const count = await this.prisma.appointment.count();
-    const appointmentNumber = `APT-IND-${(110000 + count).toString()}`;
+    const appt = await this.prisma.$transaction(async (tx) => {
+      const appointmentNumber = this.personIdentityService
+        ? await this.personIdentityService.allocateNextSequence('APPOINTMENT_NUMBER', 'MNX-APT', tx)
+        : `MNX-APT-${Date.now().toString(36).slice(-4).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
-    const appt = await this.prisma.appointment.create({
-      data: {
-        appointmentNumber,
-        patientId,
-        doctorId: doc.id,
-        facilityId: facility!.id,
-        departmentId: doc.departmentId,
-        appointmentDate: apptDate,
-        startTime: slotTime,
-        endTime,
-        type: 'CONSULTATION',
-        status: 'CONFIRMED',
-        reason: symptoms || dto.chiefComplaint || `AI Express Scheduled Consultation under ${doc.specialty?.name || 'Specialist'}`,
-      },
-      include: {
-        doctor: { include: { user: true, specialty: true } },
-        patient: { include: { user: true } },
-        department: true,
-      },
+      return tx.appointment.create({
+        data: {
+          appointmentNumber,
+          patientId,
+          doctorId: doc.id,
+          facilityId: facility!.id,
+          departmentId: doc.departmentId,
+          appointmentDate: apptDate,
+          startTime: slotTime,
+          endTime,
+          type: 'CONSULTATION',
+          status: 'CONFIRMED',
+          bookingSource: 'ONLINE_PORTAL',
+          reason: symptoms || dto.chiefComplaint || `AI Express Scheduled Consultation under ${doc.specialty?.name || 'Specialist'}`,
+        },
+        include: {
+          doctor: { include: { user: true, specialty: true } },
+          patient: { include: { user: true } },
+          department: true,
+        },
+      });
     });
 
     return {
