@@ -1,13 +1,17 @@
-import { Injectable, BadRequestException, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, Optional, BadRequestException, NotFoundException, ForbiddenException } from '@nestjs/common';
 import * as nodeCrypto from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateFacilityDto } from './dto/create-facility.dto';
 import { CreateDepartmentDto } from './dto/create-department.dto';
 import { BedStatus } from '@medinexa/types';
+import { LocationIqService } from '../location/locationiq.service';
 
 @Injectable()
 export class OrganizationService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly locationIqService?: LocationIqService,
+  ) {}
 
   async getOrganizations() {
     return this.prisma.organization.findMany({
@@ -228,7 +232,17 @@ export class OrganizationService {
   }) {
     const userLat = params.latitude !== undefined && !isNaN(Number(params.latitude)) ? Number(params.latitude) : 28.5398;
     const userLon = params.longitude !== undefined && !isNaN(Number(params.longitude)) ? Number(params.longitude) : 77.2882;
-    const maxRadius = params.radiusKm ? Number(params.radiusKm) : 60;
+    const maxRadius = params.radiusKm ? Number(params.radiusKm) : 20;
+
+    if (this.locationIqService && !params.minAvailableBeds) {
+      return this.locationIqService.findMergedNearbyHospitals({
+        latitude: userLat,
+        longitude: userLon,
+        radiusKm: maxRadius,
+        bedType: params.bedType,
+        search: params.search,
+      });
+    }
 
     const facilities = await this.prisma.facility.findMany({
       where: {

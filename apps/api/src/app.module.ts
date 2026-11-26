@@ -60,6 +60,7 @@ import { CommonModule } from './common/common.module';
 import { HealthScoreModule } from './health-score/health-score.module';
 import { AdminModule } from './admin/admin.module';
 import { SupportModule } from './support/support.module';
+import { LocationModule } from './location/location.module';
 
 @Module({
   imports: [
@@ -70,6 +71,7 @@ import { SupportModule } from './support/support.module';
     }),
     CommonModule,
     PrismaModule,
+    LocationModule,
     HealthModule,
     AuthModule,
     OrganizationModule,

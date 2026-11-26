@@ -210,7 +210,7 @@ describe('Master Patient Lifecycle & Connected Operations Suite', () => {
       assert.equal(schedule.timezone, 'Asia/Kolkata');
     });
 
-    it('defaults nearby hospital discovery radius to 60 km and labels network hospitals honestly', async () => {
+    it('defaults nearby hospital discovery radius to 20 km and labels network hospitals honestly', async () => {
       const mockPrisma: any = {
         facility: {
           findMany: async () => [
@@ -236,7 +236,7 @@ describe('Master Patient Lifecycle & Connected Operations Suite', () => {
       const orgService = new OrganizationService(mockPrisma);
       const res = await orgService.findNearbyHospitals({ latitude: 28.5398, longitude: 77.2882 });
 
-      assert.equal(res.radiusKm, 60);
+      assert.equal(res.radiusKm, 20);
       assert.equal(res.hospitals.length, 1);
       assert.equal((res.hospitals[0] as any).isNetworkHospital, true);
       assert.equal((res.hospitals[0] as any).availabilitySource, 'MEDINEXA_LIVE_DATABASE');
