@@ -30,12 +30,10 @@ import {
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { Button } from '@/components/ui/Button';
 import { MediNexaLogo } from '@/components/brand/MediNexaLogo';
-import { EmergencyDispatchModal } from '@/components/emergency/EmergencyDispatchModal';
 
 export default function LandingPage() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<number>(0);
-  const [emergencyModalOpen, setEmergencyModalOpen] = useState(false);
 
   const coreModules = [
     { title: 'Patient Management', desc: 'Holistic 360° longitudinal EHR, demographics, biometric allergies, and insurance profiles.', icon: <Users className="w-5 h-5 text-blue-500" /> },
@@ -149,17 +147,6 @@ export default function LandingPage() {
           </nav>
 
           <div className="flex items-center gap-2">
-            {/* Quick Emergency Dispatch Action Pill */}
-            <button
-              type="button"
-              onClick={() => setEmergencyModalOpen(true)}
-              className="px-3 sm:px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs shadow-md shadow-rose-600/25 flex items-center gap-1.5 transition cursor-pointer"
-              title="Request Urgent Paramedic / Ambulance Dispatch"
-            >
-              <Activity className="w-3.5 h-3.5 animate-pulse" />
-              <span>Emergency Help</span>
-            </button>
-
             <Link
               href="/patient"
               className="hidden lg:inline-flex px-3.5 py-1.5 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/60 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-bold text-xs hover:bg-blue-100 transition"
@@ -192,34 +179,6 @@ export default function LandingPage() {
         <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[350px] bg-blue-500/10 dark:bg-blue-600/10 blur-[120px] pointer-events-none" />
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
-          {/* Quick Emergency Dispatch Banner on Home Screen */}
-          <div className="mb-8 p-4 rounded-3xl bg-gradient-to-r from-rose-500/10 via-red-500/10 to-amber-500/10 border-2 border-rose-300 dark:border-rose-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-rose-600 text-white flex items-center justify-center shrink-0 shadow-md shadow-rose-600/30">
-                <Activity className="w-5 h-5 animate-pulse" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400 bg-rose-100 dark:bg-rose-950/80 px-2 py-0.5 rounded-md">
-                    24/7 Rapid Emergency Dispatch
-                  </span>
-                  <span className="text-xs font-bold text-slate-900 dark:text-white">Medical Emergency?</span>
-                </div>
-                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 font-medium">
-                  Request urgent ambulance dispatch or alert the nearest hospital trauma intake center immediately.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setEmergencyModalOpen(true)}
-              className="px-5 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs shadow-lg shadow-rose-600/30 flex items-center justify-center gap-2 transition-all shrink-0 cursor-pointer"
-            >
-              <Activity className="w-4 h-4" />
-              <span>Request Ambulance / Emergency ↗</span>
-            </button>
-          </div>
-
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
             {/* Left Column: Hero Copy & Actions */}
             <div className="lg:col-span-7 space-y-6">
@@ -773,12 +732,6 @@ export default function LandingPage() {
           </div>
         </div>
       </footer>
-
-      {/* Quick Emergency Dispatch Modal */}
-      <EmergencyDispatchModal
-        isOpen={emergencyModalOpen}
-        onClose={() => setEmergencyModalOpen(false)}
-      />
     </div>
   );
 }
