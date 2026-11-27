@@ -1,4 +1,4 @@
-import { describe, it } from 'node:test';
+﻿import { describe, it } from 'node:test';
 import * as assert from 'node:assert';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -16,6 +16,7 @@ import { LocationIqService } from '../dist/location/locationiq.service.js';
 import { HospitalTenantGuard } from '../dist/common/guards/hospital-tenant.guard.js';
 import { AdmissionStatus, AssignmentStatus, BedStatus, BedType, RoleCode, RoomStatus, RoomType, WardStatus, WardType } from '@medinexa/types';
 
+// @ts-ignore: import.meta is valid at ESM runtime; tsconfig is CJS for build only
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -247,11 +248,6 @@ function createIsolatedOnboardingDb() {
         }
         return Array.from(grouped.values()).map((g) => ({ facilityId: g.facilityId, status: g.status, _count: { _all: g.count } }));
       },
-      update: async ({ where, data }: any) => {
-        const a = bedAssignments.get(where.id);
-        if (a) Object.assign(a, data);
-        return a;
-      },
       updateMany: async ({ where, data }: any) => {
         let count = 0;
         for (const b of beds.values()) {
@@ -347,11 +343,6 @@ function createIsolatedOnboardingDb() {
       update: async ({ where, data }: any) => {
         const a = admissions.get(where.id);
         Object.assign(a, data);
-        return a;
-      },
-      update: async ({ where, data }: any) => {
-        const a = bedAssignments.get(where.id);
-        if (a) Object.assign(a, data);
         return a;
       },
       updateMany: async ({ where, data }: any) => {
@@ -570,7 +561,7 @@ describe('MediNexa Production Live Bed Restoration & Hospital Onboarding Tests (
     assert.strictEqual(atZero.status, 'FULL');
 
     // Discharge => CLEANING (still 0 available) => Clean => AVAILABLE (1 available)
-    await admissionService.dischargeAdmission(adm.id, { notes: 'Discharged home' }, hospitalAdmin);
+    await admissionService.dischargeAdmission(adm.id, { notes: 'Discharged home', dischargeReason: 'CLINICAL_DECISION' } as any, hospitalAdmin);
     const afterDischarge: any = await bedService.getLiveBedAvailability();
     assert.strictEqual(afterDischarge.availableBeds, 0);
     assert.strictEqual(afterDischarge.cleaningBeds, 1);
