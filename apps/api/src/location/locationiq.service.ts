@@ -10,9 +10,9 @@ import { BedStatus } from '@prisma/client';
 export interface NormalizedHospitalResult {
   id: string;
   name: string;
-  address: string;
-  city: string;
-  state: string;
+  address: string | null;
+  city: string | null;
+  state: string | null;
   phone: string | null;
   email?: string | null;
   facilityType: string;
@@ -793,15 +793,61 @@ export class LocationIqService implements OnModuleInit {
       externalResult = await this.fetchExternalNearbyHospitals(userLat, userLon, radiusKm);
     }
 
-    // Filter external results by text search if provided
+    // When a text search query is provided, also query LocationIQ /search directly
+    // so matching hospitals by name, city, or locality are discovered beyond the top-50 /nearby cap.
+    let searchedExternal: NormalizedHospitalResult[] = [];
+    if (searchLower && !params.bedType) {
+      const degLat = radiusKm / 111;
+      const degLon = radiusKm / (111 * Math.max(0.2, Math.cos((userLat * Math.PI) / 180)));
+      const viewbox = `${(userLon - degLon).toFixed(4)},${(userLat + degLat).toFixed(4)},${(userLon + degLon).toFixed(4)},${(userLat - degLat).toFixed(4)}`;
+
+      const searchQueryText = searchLower.includes('hospital') || searchLower.includes('clinic')
+        ? params.search!.trim()
+        : `${params.search!.trim()} hospital`;
+
+      const textSearchRes = await this.fetchLocationIqJson('/search', {
+        q: searchQueryText,
+        format: 'json',
+        addressdetails: 1,
+        viewbox,
+        bounded: 1,
+        limit: this.resultLimit,
+        countrycodes: this.defaultCountry,
+      });
+
+      if (textSearchRes.ok && Array.isArray(textSearchRes.data)) {
+        for (const poi of textSearchRes.data) {
+          const mapped = this.mapExternalPoiToHospital(poi, userLat, userLon);
+          if (mapped && mapped.distanceKm <= radiusKm) {
+            searchedExternal.push(mapped);
+          }
+        }
+      }
+    }
+
+    // Filter /nearby external results by text search if provided, then merge with /search results
     let externalHospitals = externalResult.hospitals;
     if (searchLower) {
       externalHospitals = externalHospitals.filter(
         (h) =>
           h.name.toLowerCase().includes(searchLower) ||
-          h.address.toLowerCase().includes(searchLower) ||
-          h.city.toLowerCase().includes(searchLower),
+          Boolean(h.address?.toLowerCase().includes(searchLower)) ||
+          Boolean(h.city?.toLowerCase().includes(searchLower)),
       );
+      const seenExt = new Set<string>(
+        externalHospitals.map((h) =>
+          h.placeId ? `place:${h.placeId}` : `${h.latitude.toFixed(4)},${h.longitude.toFixed(4)}:${this.normalizeName(h.name)}`,
+        ),
+      );
+      for (const item of searchedExternal) {
+        const key = item.placeId
+          ? `place:${item.placeId}`
+          : `${item.latitude.toFixed(4)},${item.longitude.toFixed(4)}:${this.normalizeName(item.name)}`;
+        if (!seenExt.has(key)) {
+          seenExt.add(key);
+          externalHospitals.push(item);
+        }
+      }
     }
 
     // 3. Deduplicate external POIs that correspond to an already-loaded MediNexa Network Hospital

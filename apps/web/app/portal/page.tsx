@@ -231,15 +231,15 @@ export default function PatientPortalDashboard() {
     });
   }, []);
 
-  // Medicine Reminder State with persistence
+  // Medicine Reminder State with persistence (strictly empty for non-demo accounts)
   const [todayMedicines, setTodayMedicines] = useState<MedicineDose[]>(() => {
-    const isDemo = typeof window !== 'undefined' ? getCleanPatientSession()?.isDemo !== false : true;
+    const isDemo = typeof window !== 'undefined' ? getCleanPatientSession()?.isDemo === true : false;
     if (!isDemo) return [];
     const todayKey = typeof window !== 'undefined' ? getLocalDateKey() : '2026-09-20';
     return loadDosesWithStorage(defaultScheduleTemplate, todayKey);
   });
   const [activePrescriptionsCount, setActivePrescriptionsCount] = useState(() => {
-    const isDemo = typeof window !== 'undefined' ? getCleanPatientSession()?.isDemo !== false : true;
+    const isDemo = typeof window !== 'undefined' ? getCleanPatientSession()?.isDemo === true : false;
     return isDemo ? 3 : 0;
   });
   const [missedDosesCount, setMissedDosesCount] = useState(() => calculateMissedCount(todayMedicines));

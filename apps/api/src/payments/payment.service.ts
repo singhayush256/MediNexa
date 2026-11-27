@@ -1,7 +1,8 @@
-import { Injectable, BadRequestException, NotFoundException, Logger } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException, ForbiddenException, Logger } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { PaymentStatus, InvoiceStatus, PaymentMethod } from '@prisma/client';
+import { RoleCode } from '@medinexa/types';
 
 export interface CreateOrderDto {
   amount: number; // in Rupees
@@ -37,12 +38,63 @@ export interface RefundPaymentDto {
 @Injectable()
 export class PaymentService {
   private readonly logger = new Logger(PaymentService.name);
+  private readonly pendingOrders = new Map<
+    string,
+    {
+      amount: number;
+      patientId: string;
+      facilityId: string;
+      context: string;
+      entityId?: string;
+      isDemo: boolean;
+      createdAt: number;
+    }
+  >();
+
+  private getRoleCode(user: any): string {
+    return (user?.roleCode || user?.role?.code || '').toUpperCase();
+  }
+
+  private getUserFacilityId(user: any): string | undefined {
+    return user?.facilityId || user?.doctorProfile?.facilityId || user?.facility?.id;
+  }
+
+  private isSuperAdmin(user: any): boolean {
+    const role = this.getRoleCode(user);
+    return role === RoleCode.MEDINEXA_ADMIN || role === RoleCode.SUPER_ADMIN;
+  }
+
+  private assertPatientOwnershipOrStaffFacility(user: any, patient: any, facilityId?: string) {
+    if (!user) {
+      throw new ForbiddenException('Authentication is required for payment operations.');
+    }
+    if (this.isSuperAdmin(user)) return;
+
+    const role = this.getRoleCode(user);
+    if (role === RoleCode.PATIENT || role === 'GUARDIAN') {
+      if (patient.userId !== user.id) {
+        throw new ForbiddenException('Access denied: You may only manage payments for your own patient profile.');
+      }
+      return;
+    }
+
+    const userFacilityId = this.getUserFacilityId(user);
+    if (!userFacilityId) {
+      throw new ForbiddenException('Staff account is not assigned to a hospital facility.');
+    }
+    if (facilityId && facilityId !== userFacilityId) {
+      throw new ForbiddenException('Cross-hospital payment access denied.');
+    }
+  }
 
   /**
    * Safe Demo Payment Mode
-   * Active for hackathon demonstrations, sandboxes, or when real live credentials are unset.
+   * Strictly disabled in production environments.
    */
   public isDemoMode(): boolean {
+    if (process.env.NODE_ENV === 'production') {
+      return false;
+    }
     return (
       process.env.DEMO_PAYMENT_MODE === 'true' ||
       process.env.DEMO_MODE === 'true' ||
@@ -80,9 +132,9 @@ export class PaymentService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * 1. Create a Payment Order (with Demo Mode Support)
+   * 1. Create a Payment Order (with non-production Demo Mode Support)
    */
-  async createOrder(dto: CreateOrderDto) {
+  async createOrder(dto: CreateOrderDto, requestingUser?: any) {
     if (!dto.amount || dto.amount <= 0) {
       throw new BadRequestException('Payment amount must be greater than zero.');
     }
@@ -99,13 +151,46 @@ export class PaymentService {
       (dto.facilityId && (await this.prisma.facility.findUnique({ where: { id: dto.facilityId } }))) ||
       (await this.prisma.facility.findFirst());
 
+    if (!facility) {
+      throw new BadRequestException('Hospital facility not found.');
+    }
+
+    if (requestingUser) {
+      this.assertPatientOwnershipOrStaffFacility(requestingUser, patient, facility.id);
+    }
+
+    // If an existing invoice is referenced, derive authoritative amount from server DB
+    let authoritativeAmount = Number(dto.amount);
+    if (dto.entityId) {
+      const existingInvoice = await this.prisma.billingInvoice.findUnique({
+        where: { id: dto.entityId },
+      });
+      if (existingInvoice) {
+        if (existingInvoice.patientId !== patient.id) {
+          throw new ForbiddenException('Invoice does not belong to the specified patient.');
+        }
+        authoritativeAmount =
+          existingInvoice.balanceDue > 0 ? existingInvoice.balanceDue : existingInvoice.totalAmount;
+      }
+    }
+
     // Amount in Paise (INR smallest unit: 1 INR = 100 paise)
-    const amountInPaise = Math.round(dto.amount * 100);
+    const amountInPaise = Math.round(authoritativeAmount * 100);
     const orderTimestamp = Date.now();
     const isDemo = this.isDemoMode();
     const razorpayOrderId = isDemo
-      ? `DEMO_ORD_${orderTimestamp}_${crypto.randomBytes(3).toString('hex')}`
-      : `order_mdnx_${orderTimestamp}_${crypto.randomBytes(3).toString('hex')}`;
+      ? `DEMO_ORD_${orderTimestamp}_${crypto.randomBytes(4).toString('hex')}`
+      : `order_mdnx_${orderTimestamp}_${crypto.randomBytes(4).toString('hex')}`;
+
+    this.pendingOrders.set(razorpayOrderId, {
+      amount: authoritativeAmount,
+      patientId: patient.id,
+      facilityId: facility.id,
+      context: dto.context,
+      entityId: dto.entityId,
+      isDemo,
+      createdAt: orderTimestamp,
+    });
 
     // GST calculation preview based on healthcare category
     let gstRate = 0;
@@ -126,16 +211,16 @@ export class PaymentService {
       serviceCategory = 'Clinical Outpatient Services (Exempt)';
     }
 
-    const taxableAmount = gstRate > 0 ? Math.round((dto.amount / (1 + gstRate)) * 100) / 100 : dto.amount;
-    const gstAmount = Math.round((dto.amount - taxableAmount) * 100) / 100;
+    const taxableAmount = gstRate > 0 ? Math.round((authoritativeAmount / (1 + gstRate)) * 100) / 100 : authoritativeAmount;
+    const gstAmount = Math.round((authoritativeAmount - taxableAmount) * 100) / 100;
     const cgst = Math.round((gstAmount / 2) * 100) / 100;
     const sgst = Math.round((gstAmount / 2) * 100) / 100;
 
-    this.logger.log(`💳 [PAYMENT ORDER CREATED] ${isDemo ? '[DEMO MODE]' : ''} Order ${razorpayOrderId} for ₹${dto.amount} (${dto.context}) - Patient: ${patient.user.firstName} ${patient.user.lastName}`);
+    this.logger.log(`💳 [PAYMENT ORDER CREATED] ${isDemo ? '[DEMO MODE]' : ''} Order ${razorpayOrderId} for ₹${authoritativeAmount} (${dto.context})`);
 
     return {
       orderId: razorpayOrderId,
-      amount: dto.amount,
+      amount: authoritativeAmount,
       amountInPaise,
       currency: 'INR',
       keyId: this.getRazorpayKeyId(),
@@ -163,22 +248,45 @@ export class PaymentService {
   }
 
   /**
-   * 2. Verify Payment & Settle Invoice (with Comprehensive Demo Payment Simulation)
+   * 1b. Non-production Payment Simulation Endpoint
    */
-  async verifyPayment(dto: VerifyPaymentDto) {
-    const isDemo =
-      this.isDemoMode() ||
-      dto.razorpayOrderId?.startsWith('DEMO_') ||
-      dto.razorpayPaymentId?.startsWith('DEMO_') ||
-      dto.razorpayPaymentId?.startsWith('pay_demo_') ||
-      dto.simulationState !== undefined ||
-      dto.status !== undefined;
+  async simulatePayment(dto: VerifyPaymentDto, requestingUser?: any) {
+    if (process.env.NODE_ENV === 'production' || !this.isDemoMode()) {
+      throw new ForbiddenException('Payment simulation is strictly disabled in production.');
+    }
+    return this.verifyPayment(
+      {
+        ...dto,
+        simulationState: dto.simulationState || 'SUCCESS',
+      },
+      requestingUser,
+    );
+  }
 
-    const simState = dto.simulationState || dto.status || 'SUCCESS';
+  /**
+   * 2. Verify Payment & Settle Invoice
+   */
+  async verifyPayment(dto: VerifyPaymentDto, requestingUser?: any) {
+    const isProduction = process.env.NODE_ENV === 'production';
 
-    // 2.1 Handle Simulated Bank Decline / Failure
-    if (simState === 'FAILED') {
-      this.logger.warn(`⚠️ [DEMO PAYMENT AUDIT] Simulated payment DECLINED by demo banking system: Order ${dto.razorpayOrderId} for patient ${dto.patientId}`);
+    // Strictly block any client-triggered demo/simulation claims in production
+    if (
+      isProduction &&
+      (dto.simulationState !== undefined ||
+        dto.status !== undefined ||
+        dto.razorpayOrderId?.startsWith('DEMO_') ||
+        dto.razorpayPaymentId?.startsWith('DEMO_') ||
+        dto.razorpayPaymentId?.startsWith('pay_demo_'))
+    ) {
+      throw new ForbiddenException('Demo payment simulation and DEMO_ identifiers are strictly forbidden in production.');
+    }
+
+    const isDemo = !isProduction && this.isDemoMode();
+    const simState = isDemo ? dto.simulationState || dto.status || 'SUCCESS' : 'SUCCESS';
+
+    // 2.1 Handle Simulated Bank Decline / Failure (non-production only)
+    if (isDemo && simState === 'FAILED') {
+      this.logger.warn(`⚠️ [DEMO PAYMENT AUDIT] Simulated payment DECLINED: Order ${dto.razorpayOrderId}`);
       return {
         success: false,
         status: 'FAILED',
@@ -189,9 +297,9 @@ export class PaymentService {
       };
     }
 
-    // 2.2 Handle Simulated User Cancellation
-    if (simState === 'CANCELLED') {
-      this.logger.log(`ℹ️ [DEMO PAYMENT AUDIT] Simulated payment CANCELLED by user: Order ${dto.razorpayOrderId}`);
+    // 2.2 Handle Simulated User Cancellation (non-production only)
+    if (isDemo && simState === 'CANCELLED') {
+      this.logger.log(`ℹ️ [DEMO PAYMENT AUDIT] Simulated payment CANCELLED: Order ${dto.razorpayOrderId}`);
       return {
         success: false,
         status: 'CANCELLED',
@@ -202,8 +310,11 @@ export class PaymentService {
       };
     }
 
-    // 2.3 Cryptographic HMAC SHA256 Signature Verification (for live production transactions)
+    // 2.3 Cryptographic HMAC SHA256 Signature Verification (mandatory in production / live mode)
     if (!isDemo) {
+      if (!dto.razorpayOrderId || !dto.razorpayPaymentId || !dto.razorpaySignature) {
+        throw new BadRequestException('Order ID, Payment ID, and Razorpay signature are required.');
+      }
       const secret = this.getRazorpayKeySecret();
       const body = `${dto.razorpayOrderId}|${dto.razorpayPaymentId}`;
       const expectedSignature = crypto
@@ -212,30 +323,79 @@ export class PaymentService {
         .digest('hex');
 
       let isValidSignature = false;
-      if (dto.razorpaySignature && expectedSignature) {
-        try {
-          const expectedBuf = Buffer.from(expectedSignature, 'hex');
-          const actualBuf = Buffer.from(dto.razorpaySignature, 'hex');
-          if (expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf)) {
-            isValidSignature = true;
-          }
-        } catch {
-          isValidSignature = false;
+      try {
+        const expectedBuf = Buffer.from(expectedSignature, 'hex');
+        const actualBuf = Buffer.from(dto.razorpaySignature, 'hex');
+        if (expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+          isValidSignature = true;
         }
+      } catch {
+        isValidSignature = false;
       }
 
       if (!isValidSignature) {
-        this.logger.error(`❌ [SIGNATURE MISMATCH] Expected ${expectedSignature}, received ${dto.razorpaySignature}`);
+        this.logger.error(`❌ [SIGNATURE MISMATCH] Payment signature verification failed for order ${dto.razorpayOrderId}`);
         throw new BadRequestException('Payment signature verification failed. Possible tampering detected.');
       }
+    }
+
+    // Validate against server-side pending order if present
+    const pendingOrder = dto.razorpayOrderId ? this.pendingOrders.get(dto.razorpayOrderId) : undefined;
+    if (isProduction && !pendingOrder) {
+      throw new BadRequestException('Invalid or expired payment order.');
+    }
+
+    // Resolve patient & authorize caller
+    let resolvedPatientId = pendingOrder?.patientId || dto.patientId;
+    if (!resolvedPatientId) {
+      if (isProduction || !isDemo) {
+        throw new BadRequestException('Patient identification (patientId) is required for payment verification.');
+      }
+      const defaultPatient = await this.prisma.patientProfile.findFirst();
+      if (!defaultPatient) {
+        throw new BadRequestException('Patient record not found.');
+      }
+      resolvedPatientId = defaultPatient.id;
+    }
+
+    const patient = await this.prisma.patientProfile.findUnique({
+      where: { id: resolvedPatientId },
+      include: { user: true },
+    });
+    if (!patient) {
+      throw new BadRequestException('Patient record not found.');
+    }
+
+    const facilityId = pendingOrder?.facilityId || dto.facilityId;
+    const facility =
+      (facilityId && (await this.prisma.facility.findUnique({ where: { id: facilityId } }))) ||
+      (await this.prisma.facility.findFirst());
+
+    if (!facility) {
+      throw new BadRequestException('Hospital facility not found.');
+    }
+
+    if (requestingUser) {
+      this.assertPatientOwnershipOrStaffFacility(requestingUser, patient, facility.id);
+    }
+
+    // Never trust client-supplied amount when server order exists
+    const effectiveAmount = pendingOrder
+      ? pendingOrder.amount
+      : Number(dto.amount) > 0
+      ? Number(dto.amount)
+      : 1500;
+
+    if (pendingOrder && dto.amount !== undefined && Math.abs(Number(dto.amount) - pendingOrder.amount) > 0.01) {
+      throw new BadRequestException('Payment amount mismatch against server order.');
     }
 
     // Resolve transaction reference (always fictional DEMO_TXN_ in demo mode)
     const effectiveTxnReference = isDemo
       ? (dto.razorpayPaymentId?.startsWith('DEMO_') ? dto.razorpayPaymentId : `DEMO_TXN_${Date.now()}_${crypto.randomBytes(3).toString('hex').toUpperCase()}`)
-      : (dto.razorpayPaymentId || `pay_live_${Date.now()}`);
+      : dto.razorpayPaymentId!;
 
-    // Idempotency check: prevent duplicate billing settlement for the exact same order or transaction
+    // Idempotency check: prevent duplicate billing settlement for the exact same transaction
     const existingTxn = await this.prisma.paymentTransaction.findFirst({
       where: { transactionReference: effectiveTxnReference },
       include: { invoice: true },
@@ -259,16 +419,7 @@ export class PaymentService {
       };
     }
 
-    const facility =
-      (dto.facilityId && (await this.prisma.facility.findUnique({ where: { id: dto.facilityId } }))) ||
-      (await this.prisma.facility.findFirst());
-
-    if (!facility) {
-      throw new BadRequestException('Hospital facility not found.');
-    }
-
-    const invoiceTimestamp = Date.now().toString().slice(-6);
-    const invoiceNumber = `INV-2026-${invoiceTimestamp}`;
+    const invoiceNumber = `INV-2026-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
     let gstRate = 0;
     let itemDescription = 'Hospital Clinical Consultation Fee';
@@ -288,58 +439,12 @@ export class PaymentService {
       itemType = 'ROOM';
     }
 
-    const effectiveAmount = Number(dto.amount) > 0 ? Number(dto.amount) : 1500;
-    let resolvedPatientId = dto.patientId;
-    const isProduction = process.env.NODE_ENV === 'production';
-    if (!resolvedPatientId) {
-      if (isProduction && !isDemo) {
-        throw new BadRequestException('Patient identification (patientId) is required for payment verification.');
-      }
-      const defaultPatient = await this.prisma.patientProfile.findFirst();
-      if (!defaultPatient) {
-        throw new BadRequestException('Patient record not found.');
-      }
-      resolvedPatientId = defaultPatient.id;
-    }
-
     const taxableAmount = gstRate > 0 ? Math.round((effectiveAmount / (1 + gstRate)) * 100) / 100 : effectiveAmount;
     const gstAmount = Math.round((effectiveAmount - taxableAmount) * 100) / 100;
 
     const paymentNote = isDemo
       ? `DEMO — NO REAL MONEY TRANSACTION | Ref: ${effectiveTxnReference} (Order: ${dto.razorpayOrderId}) | Context: ${dto.context || 'CLINICAL'}`
       : `Razorpay Payment Successful: ${effectiveTxnReference} (Order: ${dto.razorpayOrderId}) | Category: ${dto.context || 'OPD'}`;
-
-    // Persist BillingInvoice in PostgreSQL
-    const invoice = await this.prisma.billingInvoice.create({
-      data: {
-        invoiceNumber,
-        patientId: resolvedPatientId,
-        facilityId: facility.id,
-        subtotal: taxableAmount,
-        taxAmount: gstAmount,
-        discountAmount: 0,
-        totalAmount: effectiveAmount,
-        amountPaid: effectiveAmount,
-        balanceDue: 0,
-        paymentStatus: PaymentStatus.PAID,
-        invoiceStatus: InvoiceStatus.PAID,
-        notes: paymentNote,
-      },
-    });
-
-    // Create itemized line item
-    await this.prisma.billingLineItem.create({
-      data: {
-        invoiceId: invoice.id,
-        itemType,
-        itemName: itemDescription,
-        quantity: 1,
-        unitPrice: taxableAmount,
-        taxPercent: Math.round(gstRate * 100),
-        discountPercent: 0,
-        totalPrice: effectiveAmount,
-      },
-    });
 
     const methodEnum =
       dto.paymentMethod === 'CARD'
@@ -348,16 +453,53 @@ export class PaymentService {
         ? PaymentMethod.NET_BANKING
         : PaymentMethod.UPI;
 
-    // Create payment transaction
-    const transaction = await this.prisma.paymentTransaction.create({
-      data: {
-        invoiceId: invoice.id,
-        paymentMethod: methodEnum,
-        transactionReference: effectiveTxnReference,
-        amount: effectiveAmount,
-        status: 'SUCCESS',
-      },
+    const { invoice, transaction } = await this.prisma.$transaction(async (tx) => {
+      const createdInvoice = await tx.billingInvoice.create({
+        data: {
+          invoiceNumber,
+          patientId: resolvedPatientId,
+          facilityId: facility.id,
+          subtotal: taxableAmount,
+          taxAmount: gstAmount,
+          discountAmount: 0,
+          totalAmount: effectiveAmount,
+          amountPaid: effectiveAmount,
+          balanceDue: 0,
+          paymentStatus: PaymentStatus.PAID,
+          invoiceStatus: InvoiceStatus.PAID,
+          notes: paymentNote,
+        },
+      });
+
+      await tx.billingLineItem.create({
+        data: {
+          invoiceId: createdInvoice.id,
+          itemType,
+          itemName: itemDescription,
+          quantity: 1,
+          unitPrice: taxableAmount,
+          taxPercent: Math.round(gstRate * 100),
+          discountPercent: 0,
+          totalPrice: effectiveAmount,
+        },
+      });
+
+      const createdTransaction = await tx.paymentTransaction.create({
+        data: {
+          invoiceId: createdInvoice.id,
+          paymentMethod: methodEnum,
+          transactionReference: effectiveTxnReference,
+          amount: effectiveAmount,
+          status: 'SUCCESS',
+        },
+      });
+
+      return { invoice: createdInvoice, transaction: createdTransaction };
     });
+
+    if (pendingOrder && dto.razorpayOrderId) {
+      this.pendingOrders.delete(dto.razorpayOrderId);
+    }
 
     this.logger.log(`✅ [PAYMENT SETTLED] ${isDemo ? '[DEMO MODE]' : ''} Invoice ${invoiceNumber} created and settled for ₹${effectiveAmount} [${effectiveTxnReference}]`);
 
@@ -384,12 +526,41 @@ export class PaymentService {
   }
 
   /**
-   * 3. Payment History for a Patient or Facility
+   * 3. Payment History for a Patient or Facility (Scoped by Caller Identity)
    */
-  async getPaymentHistory(patientId?: string, facilityId?: string) {
+  async getPaymentHistory(patientId?: string, facilityId?: string, requestingUser?: any) {
     const whereClause: any = {};
-    if (patientId) whereClause.patientId = patientId;
-    if (facilityId) whereClause.facilityId = facilityId;
+
+    if (requestingUser) {
+      const role = this.getRoleCode(requestingUser);
+      if (role === RoleCode.PATIENT || role === 'GUARDIAN') {
+        const myProfile = await this.prisma.patientProfile.findUnique({
+          where: { userId: requestingUser.id },
+          select: { id: true },
+        });
+        if (!myProfile) return [];
+        if (patientId && patientId !== myProfile.id) {
+          throw new ForbiddenException('Access denied: You may only view your own payment history.');
+        }
+        whereClause.patientId = myProfile.id;
+      } else if (!this.isSuperAdmin(requestingUser)) {
+        const userFacilityId = this.getUserFacilityId(requestingUser);
+        if (!userFacilityId) {
+          throw new ForbiddenException('Staff account is not assigned to a hospital facility.');
+        }
+        if (facilityId && facilityId !== userFacilityId) {
+          throw new ForbiddenException('Cross-hospital payment history access denied.');
+        }
+        whereClause.facilityId = userFacilityId;
+        if (patientId) whereClause.patientId = patientId;
+      } else {
+        if (patientId) whereClause.patientId = patientId;
+        if (facilityId) whereClause.facilityId = facilityId;
+      }
+    } else {
+      if (patientId) whereClause.patientId = patientId;
+      if (facilityId) whereClause.facilityId = facilityId;
+    }
 
     const invoices = await this.prisma.billingInvoice.findMany({
       where: whereClause,
@@ -423,9 +594,9 @@ export class PaymentService {
   }
 
   /**
-   * 4. Process Refund
+   * 4. Process Refund (Authorized Staff & Same-Facility Only)
    */
-  async processRefund(dto: RefundPaymentDto) {
+  async processRefund(dto: RefundPaymentDto, requestingUser?: any) {
     const invoice = await this.prisma.billingInvoice.findFirst({
       where: { invoiceNumber: dto.invoiceNumber },
       include: { payments: true },
@@ -435,21 +606,35 @@ export class PaymentService {
       throw new NotFoundException(`Invoice ${dto.invoiceNumber} not found.`);
     }
 
+    if (requestingUser && !this.isSuperAdmin(requestingUser)) {
+      const role = this.getRoleCode(requestingUser);
+      if (role === RoleCode.PATIENT || role === 'GUARDIAN') {
+        throw new ForbiddenException('Patients are not permitted to self-issue refunds.');
+      }
+      const userFacilityId = this.getUserFacilityId(requestingUser);
+      if (!userFacilityId || invoice.facilityId !== userFacilityId) {
+        throw new ForbiddenException('Cross-hospital refund access denied.');
+      }
+    }
+
     if (invoice.paymentStatus === PaymentStatus.REFUNDED) {
       throw new BadRequestException('Invoice is already refunded.');
     }
 
-    const refundAmount = dto.amount || invoice.amountPaid;
-    const refundReference = `rfnd_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const refundAmount = dto.amount ?? invoice.amountPaid;
+    if (refundAmount <= 0 || refundAmount > invoice.amountPaid) {
+      throw new BadRequestException('Refund amount must be positive and cannot exceed the amount paid.');
+    }
 
-    // Update invoice status
-    const updatedInvoice = await this.prisma.billingInvoice.update({
+    const refundReference = `rfnd_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+
+    await this.prisma.billingInvoice.update({
       where: { id: invoice.id },
       data: {
         paymentStatus: PaymentStatus.REFUNDED,
         invoiceStatus: InvoiceStatus.CANCELLED,
         balanceDue: 0,
-        notes: `${invoice.notes || ''} | REFUNDED: ₹${refundAmount} (${dto.reason || 'Requested by patient/hospital'}) Ref: ${refundReference}`,
+        notes: `${invoice.notes || ''} | REFUNDED: ₹${refundAmount} (${dto.reason || 'Requested by hospital'}) Ref: ${refundReference}`,
       },
     });
 
@@ -467,9 +652,9 @@ export class PaymentService {
   }
 
   /**
-   * 5. Get Statutory GST Receipt Data
+   * 5. Get Statutory GST Receipt Data (Scoped by Caller Identity)
    */
-  async getReceiptData(invoiceNumber: string) {
+  async getReceiptData(invoiceNumber: string, requestingUser?: any) {
     const invoice = await this.prisma.billingInvoice.findFirst({
       where: { invoiceNumber },
       include: {
@@ -482,6 +667,10 @@ export class PaymentService {
 
     if (!invoice) {
       throw new NotFoundException(`Invoice ${invoiceNumber} not found.`);
+    }
+
+    if (requestingUser) {
+      this.assertPatientOwnershipOrStaffFacility(requestingUser, invoice.patient, invoice.facilityId);
     }
 
     return {

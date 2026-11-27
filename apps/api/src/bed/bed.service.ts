@@ -1291,87 +1291,52 @@ export class BedService {
 
     if (allStatuses.length === 0) {
       return {
-        hospitalName: 'MediNexa Central Healthcare System',
-        totalBeds: 250,
-        occupiedBeds: 178,
-        availableBeds: 72,
-        occupancyRate: 71.2,
-        status: 'AVAILABLE',
-        indicator: 'green',
+        hospitalName: 'MediNexa Network Hospitals',
+        totalBeds: 0,
+        occupiedBeds: 0,
+        availableBeds: 0,
+        reservedBeds: 0,
+        cleaningBeds: 0,
+        occupancyRate: 0,
+        inventoryRegistered: false,
+        status: 'UNREGISTERED',
+        availabilityStatus: 'BED_INVENTORY_NOT_REGISTERED',
+        indicator: 'yellow' as const,
         lastUpdated: new Date(),
-        icu: { total: 40, available: 12, occupied: 28 },
-        general: { total: 160, available: 48, occupied: 112 },
-        emergency: { total: 50, available: 12, occupied: 38 },
-        departments: [
-          { name: 'Intensive Care Unit (ICU)', total: 40, available: 12, occupied: 28, status: 'AVAILABLE', indicator: 'green' },
-          { name: 'General Ward', total: 160, available: 48, occupied: 112, status: 'AVAILABLE', indicator: 'green' },
-          { name: 'Emergency Department', total: 50, available: 12, occupied: 38, status: 'AVAILABLE', indicator: 'green' },
-        ],
-        facilities: [
-          {
-            id: 'HOSPITAL_A',
-            facilityId: 'HOSPITAL_A',
-            name: 'MediNexa Central Super Specialty Hospital (Delhi)',
-            address: 'Sarita Vihar, Delhi Mathura Road, New Delhi',
-            phone: '+91 11 2659 8000',
-            totalBeds: 100,
-            availableBeds: 28,
-            occupiedBeds: 72,
-            icuBeds: 18,
-            icuAvailable: 5,
-            generalBeds: 62,
-            generalAvailable: 18,
-            emergencyBeds: 20,
-            emergencyAvailable: 5,
-            status: 'AVAILABLE',
-            indicator: 'green',
-            lastUpdated: new Date(),
-          },
-          {
-            id: 'HOSPITAL_B',
-            facilityId: 'HOSPITAL_B',
-            name: 'MediNexa City Hospital & Trauma Centre (Mumbai)',
-            address: 'Mulund Goregaon Link Road, Bhandup West, Mumbai',
-            phone: '+91 22 2410 7000',
-            totalBeds: 80,
-            availableBeds: 22,
-            occupiedBeds: 58,
-            icuBeds: 12,
-            icuAvailable: 4,
-            generalBeds: 52,
-            generalAvailable: 15,
-            emergencyBeds: 16,
-            emergencyAvailable: 3,
-            status: 'AVAILABLE',
-            indicator: 'green',
-            lastUpdated: new Date(),
-          },
-          {
-            id: 'FAC_NOIDA_01',
-            facilityId: 'FAC_NOIDA_01',
-            name: 'MediNexa Multi-Speciality Hospital (Greater Noida)',
-            address: 'Plot 4, Knowledge Park II, Greater Noida',
-            phone: '+91 120 456 7890',
-            totalBeds: 70,
-            availableBeds: 22,
-            occupiedBeds: 48,
-            icuBeds: 10,
-            icuAvailable: 3,
-            generalBeds: 46,
-            generalAvailable: 15,
-            emergencyBeds: 14,
-            emergencyAvailable: 4,
-            status: 'AVAILABLE',
-            indicator: 'green',
-            lastUpdated: new Date(),
-          },
-        ],
+        icu: { total: 0, available: 0, occupied: 0 },
+        general: { total: 0, available: 0, occupied: 0 },
+        emergency: { total: 0, available: 0, occupied: 0 },
+        departments: [],
+        facilities: [],
       };
     }
 
-    const totalBeds = allStatuses.reduce((sum, s) => sum + s.totalBeds, 0);
-    const occupiedBeds = allStatuses.reduce((sum, s) => sum + s.occupiedBeds, 0);
-    const availableBeds = allStatuses.reduce((sum, s) => sum + s.availableBeds, 0);
+    // Query real physical Bed counts by status (AVAILABLE, RESERVED, OCCUPIED, CLEANING) per facility
+    const bedStatusGroups = await this.prisma.bed
+      .groupBy({
+        by: ['facilityId', 'status'],
+        _count: { _all: true },
+        where: { isActive: true },
+      })
+      .catch(() => [] as Array<{ facilityId: string; status: BedStatus; _count: { _all: number } }>);
+
+    const statusCountMap = new Map<string, { available: number; reserved: number; occupied: number; cleaning: number; total: number }>();
+    for (const grp of bedStatusGroups) {
+      const entry = statusCountMap.get(grp.facilityId) || { available: 0, reserved: 0, occupied: 0, cleaning: 0, total: 0 };
+      const count = grp._count._all || 0;
+      entry.total += count;
+      if (grp.status === BedStatus.AVAILABLE) entry.available += count;
+      else if (grp.status === BedStatus.RESERVED) entry.reserved += count;
+      else if (grp.status === BedStatus.OCCUPIED) entry.occupied += count;
+      else if (grp.status === BedStatus.CLEANING) entry.cleaning += count;
+      statusCountMap.set(grp.facilityId, entry);
+    }
+
+    const totalBeds = allStatuses.reduce((sum, s) => sum + (statusCountMap.get(s.facilityId)?.total ?? s.totalBeds), 0);
+    const availableBeds = allStatuses.reduce((sum, s) => sum + (statusCountMap.get(s.facilityId)?.available ?? s.availableBeds), 0);
+    const occupiedBeds = allStatuses.reduce((sum, s) => sum + (statusCountMap.get(s.facilityId)?.occupied ?? s.occupiedBeds), 0);
+    const reservedBeds = allStatuses.reduce((sum, s) => sum + (statusCountMap.get(s.facilityId)?.reserved ?? 0), 0);
+    const cleaningBeds = allStatuses.reduce((sum, s) => sum + (statusCountMap.get(s.facilityId)?.cleaning ?? 0), 0);
     const icuTotal = allStatuses.reduce((sum, s) => sum + s.icuBeds, 0);
     const icuAvail = allStatuses.reduce((sum, s) => sum + s.icuAvailable, 0);
     const genTotal = allStatuses.reduce((sum, s) => sum + s.generalBeds, 0);
@@ -1381,7 +1346,9 @@ export class BedService {
 
     const occupancyRate = totalBeds > 0 ? Number(((occupiedBeds / totalBeds) * 100).toFixed(1)) : 0;
     let indicator: 'green' | 'yellow' | 'red' = 'green';
-    if (availableBeds === 0) {
+    if (totalBeds === 0) {
+      indicator = 'yellow';
+    } else if (availableBeds === 0) {
       indicator = 'red';
     } else if (availableBeds <= 30 || occupancyRate >= 85) {
       indicator = 'yellow';
@@ -1393,8 +1360,12 @@ export class BedService {
       totalBeds,
       occupiedBeds,
       availableBeds,
+      reservedBeds,
+      cleaningBeds,
       occupancyRate,
-      status: indicator === 'green' ? 'AVAILABLE' : indicator === 'yellow' ? 'LIMITED' : 'FULL',
+      inventoryRegistered: totalBeds > 0,
+      status: totalBeds === 0 ? 'UNREGISTERED' : indicator === 'green' ? 'AVAILABLE' : indicator === 'yellow' ? 'LIMITED' : 'FULL',
+      availabilityStatus: totalBeds === 0 ? 'BED_INVENTORY_NOT_REGISTERED' : 'LIVE_VERIFIED',
       indicator,
       lastUpdated: new Date(),
       icu: { total: icuTotal, available: icuAvail, occupied: icuTotal - icuAvail },
@@ -1426,25 +1397,37 @@ export class BedService {
           indicator: emgAvail > 10 ? 'green' : emgAvail > 0 ? 'yellow' : 'red',
         },
       ],
-      facilities: allStatuses.map((s) => ({
-        id: s.facilityId,
-        facilityId: s.facilityId,
-        name: s.hospitalName,
-        address: s.facility?.address || 'Medical District, Central Corridor',
-        phone: s.facility?.phone || '+1 (800) 555-0199',
-        totalBeds: s.totalBeds,
-        availableBeds: s.availableBeds,
-        occupiedBeds: s.occupiedBeds,
-        icuBeds: s.icuBeds,
-        icuAvailable: s.icuAvailable,
-        generalBeds: s.generalBeds,
-        generalAvailable: s.generalAvailable,
-        emergencyBeds: s.emergencyBeds,
-        emergencyAvailable: s.emergencyAvailable,
-        status: s.status,
-        indicator: s.availableBeds === 0 ? 'red' : s.availableBeds <= 20 ? 'yellow' : 'green',
-        lastUpdated: s.lastUpdated,
-      })),
+      facilities: allStatuses.map((s) => {
+        const real = statusCountMap.get(s.facilityId);
+        const facTotal = real ? real.total : s.totalBeds;
+        const facAvail = real ? real.available : s.availableBeds;
+        const facOcc = real ? real.occupied : s.occupiedBeds;
+        const facRes = real ? real.reserved : 0;
+        const facClean = real ? real.cleaning : 0;
+        return {
+          id: s.facilityId,
+          facilityId: s.facilityId,
+          name: s.hospitalName,
+          address: s.facility?.address || null,
+          phone: s.facility?.phone || null,
+          totalBeds: facTotal,
+          availableBeds: facAvail,
+          occupiedBeds: facOcc,
+          reservedBeds: facRes,
+          cleaningBeds: facClean,
+          inventoryRegistered: facTotal > 0,
+          availabilityStatus: facTotal > 0 ? 'LIVE_VERIFIED' : 'BED_INVENTORY_NOT_REGISTERED',
+          icuBeds: s.icuBeds,
+          icuAvailable: s.icuAvailable,
+          generalBeds: s.generalBeds,
+          generalAvailable: s.generalAvailable,
+          emergencyBeds: s.emergencyBeds,
+          emergencyAvailable: s.emergencyAvailable,
+          status: facTotal === 0 ? 'UNREGISTERED' : s.status,
+          indicator: facTotal === 0 ? 'yellow' : facAvail === 0 ? 'red' : facAvail <= 20 ? 'yellow' : 'green',
+          lastUpdated: s.lastUpdated,
+        };
+      }),
     };
   }
 

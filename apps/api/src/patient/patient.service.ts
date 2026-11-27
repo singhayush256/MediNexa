@@ -349,13 +349,17 @@ export class PatientService implements OnModuleInit {
     const userFacilityId = requestingUser?.facilityId || requestingUser?.doctorProfile?.facilityId || requestingUser?.facility?.id;
     const isSuperAdmin = roleCode === RoleCode.MEDINEXA_ADMIN || roleCode === RoleCode.SUPER_ADMIN;
 
-    // Security check: PATIENT users can ONLY view their own profile
-    if (roleCode === RoleCode.PATIENT && requestingUser?.id && patient.userId !== requestingUser.id) {
+    // Security check: PATIENT / GUARDIAN users can ONLY view their own linked profile
+    if (
+      (roleCode === RoleCode.PATIENT || roleCode === 'GUARDIAN') &&
+      requestingUser?.id &&
+      patient.userId !== requestingUser.id
+    ) {
       throw new ForbiddenException('Access denied. Patients may only view their own profile.');
     }
 
-    // Security check: Hospital staff must belong to the facility or have a verified relationship with the patient
-    if (!isSuperAdmin && roleCode !== RoleCode.PATIENT) {
+    // Security check: Hospital staff must belong to the facility and have a verified relationship with the patient
+    if (!isSuperAdmin && roleCode !== RoleCode.PATIENT && roleCode !== 'GUARDIAN') {
       if (!userFacilityId) {
         throw new ForbiddenException('Staff account is not assigned to a hospital facility. Access denied.');
       }
@@ -363,7 +367,6 @@ export class PatientService implements OnModuleInit {
       const isRegisteredAtFacility = this.isPatientRegisteredAtFacility(patient.id, userFacilityId);
       const hasFacilityAccess =
         patient.user?.facilityId === userFacilityId ||
-        patient.user?.facilityId === null || // Self-registered universal patient
         isRegisteredAtFacility ||
         (await this.prisma.admission.findFirst({
           where: { patientId: patient.id, facilityId: userFacilityId },

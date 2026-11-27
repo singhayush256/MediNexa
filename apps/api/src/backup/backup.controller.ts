@@ -4,6 +4,7 @@ import {
   Post,
   Param,
   Body,
+  Req,
   UseGuards,
   HttpCode,
   HttpStatus,
@@ -22,25 +23,25 @@ export class BackupController {
 
   @Post('create')
   @HttpCode(HttpStatus.CREATED)
-  async createBackup(@Body('type') type?: 'DAILY' | 'WEEKLY' | 'MANUAL') {
-    return this.backupService.createBackup(type || 'MANUAL');
+  async createBackup(@Req() req: any, @Body('type') type?: 'DAILY' | 'WEEKLY' | 'MANUAL') {
+    return this.backupService.createBackup(type || 'MANUAL', req.user);
   }
 
   @Get('list')
   @HttpCode(HttpStatus.OK)
-  async getBackups() {
-    return this.backupService.getBackups();
+  async getBackups(@Req() req: any) {
+    return this.backupService.getBackups(req.user);
   }
 
   @Get(':id/download')
   @HttpCode(HttpStatus.OK)
-  async downloadBackup(@Param('id') id: string) {
-    return this.backupService.getBackupDownload(id);
+  async downloadBackup(@Param('id') id: string, @Req() req: any) {
+    return this.backupService.getBackupDownload(id, req.user);
   }
 
   @Post(':id/restore')
   @HttpCode(HttpStatus.OK)
-  async restoreBackup(@Param('id') id: string) {
-    return this.backupService.restoreBackup(id);
+  async restoreBackup(@Param('id') id: string, @Req() req: any) {
+    return this.backupService.restoreBackup(id, req.user);
   }
 }

@@ -110,10 +110,14 @@ export function InteractiveHospitalMap({
         weight: isSelected ? 3 : 2,
       });
 
+      const hasInventory = (h.totalBeds ?? 0) > 0;
       const badgeText = isNetwork
-        ? `<span style="color:#059669;font-weight:700;">MediNexa Network • ${h.availableBeds ?? 0} Beds Free</span>`
-        : `<span style="color:#4f46e5;font-weight:700;">External Hospital (Live beds not connected)</span>`;
+        ? hasInventory
+          ? `<span style="color:#059669;font-weight:700;">MediNexa Network • ${h.availableBeds ?? 0} / ${h.totalBeds} Beds Available</span>`
+          : `<span style="color:#d97706;font-weight:700;">MediNexa Network • Bed inventory not registered</span>`
+        : `<span style="color:#4f46e5;font-weight:700;">External Hospital (Live bed availability not connected)</span>`;
 
+      marker.bindTooltip(h.name, { direction: 'top', offset: [0, -6] });
       marker.bindPopup(
         `<div style="font-size:12px;line-height:1.4;min-width:180px;">
           <div style="font-weight:800;margin-bottom:2px;">${h.name.replace(/</g, '&lt;')}</div>

@@ -3,35 +3,94 @@ import {
   CanActivate,
   ExecutionContext,
   ForbiddenException,
+  UnauthorizedException,
   Logger,
 } from '@nestjs/common';
+import * as jwt from 'jsonwebtoken';
 import { RoleCode } from '@medinexa/types';
 import { normalizeRoleCode } from '@medinexa/validation';
+
+const DEV_FALLBACK_JWT_SECRET = 'medinexa-dev-jwt-secret-key-change-in-production-day2';
+
+const PUBLIC_ROUTE_PREFIXES = [
+  '/api/v1/auth/',
+  '/api/v1/health',
+  '/api/v1/public/',
+  '/api/v1/locations/',
+  '/api/v1/bed-availability',
+  '/api/v1/subscriptions/plans',
+  '/api/v1/subscriptions/webhooks/',
+  '/api/v1/doctors',
+  '/api/v1/queue',
+  '/api/v1/ai/chat',
+  '/api/v1/ai/health',
+  '/api/v1/ai/occupancy-',
+  '/api/v1/ai/predictive-health',
+];
 
 /**
  * HospitalTenantGuard
  *
  * Enforces strict multi-tenant hospital data isolation between facilities (e.g. Hospital A vs Hospital B).
- *
- * Rules:
- * 1. SUPER_ADMIN & MEDINEXA_ADMIN hold enterprise-wide privileges and may access any facility.
- * 2. PATIENT & GUARDIAN roles have universal cross-facility visibility to discover doctors,
- *    compare bed availability, and book appointments across both Hospital A and Hospital B.
- * 3. All working hospital staff (Hospital Admins, Doctors, Nurses, Receptionists, Ward Managers,
- *    Lab Staff, Pharmacists, Billing Specialists, etc.) are strictly scoped to their assigned facility.
- *    Any attempt to query or manipulate records belonging to another hospital triggers an immediate 403 Forbidden.
+ * Resolves authenticated user identity even when executing globally before route-level JwtAuthGuard,
+ * and fails closed on protected routes when authentication is missing.
  */
 @Injectable()
 export class HospitalTenantGuard implements CanActivate {
   private readonly logger = new Logger(HospitalTenantGuard.name);
 
+  private isExplicitPublicRoute(context: ExecutionContext, req: any): boolean {
+    const isPublicMeta =
+      Reflect.getMetadata('isPublic', context.getHandler()) ||
+      Reflect.getMetadata('isPublic', context.getClass());
+    if (isPublicMeta) return true;
+
+    const url: string = (req.originalUrl || req.url || '').split('?')[0];
+    return PUBLIC_ROUTE_PREFIXES.some((prefix) => url.startsWith(prefix));
+  }
+
+  private resolveAuthenticatedUser(req: any): any {
+    if (req.user) return req.user;
+
+    const authHeader = req.headers?.authorization || req.headers?.Authorization;
+    if (!authHeader || typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+      return null;
+    }
+
+    const token = authHeader.slice(7).trim();
+    if (!token) return null;
+
+    const isProduction = process.env.NODE_ENV === 'production';
+    const secret = process.env.JWT_SECRET;
+    if (isProduction && (!secret || secret === DEV_FALLBACK_JWT_SECRET)) {
+      this.logger.error('CRITICAL: JWT_SECRET missing or using dev fallback in production.');
+      throw new UnauthorizedException('Authentication configuration error.');
+    }
+
+    try {
+      return jwt.verify(token, secret || DEV_FALLBACK_JWT_SECRET);
+    } catch {
+      throw new UnauthorizedException('Invalid or expired authentication token.');
+    }
+  }
+
   canActivate(context: ExecutionContext): boolean {
     const req = context.switchToHttp().getRequest();
-    const user = req.user;
+    const user = this.resolveAuthenticatedUser(req);
 
-    // Public or unauthenticated routes proceed to standard auth guards
+    // If no authenticated user, allow ONLY explicitly public routes or OptionalJwtAuthGuard routes
     if (!user) {
-      return true;
+      if (this.isExplicitPublicRoute(context, req)) {
+        return true;
+      }
+      const classGuards: any[] = Reflect.getMetadata('__guards__', context.getClass()) || [];
+      const handlerGuards: any[] = Reflect.getMetadata('__guards__', context.getHandler()) || [];
+      const allGuards = [...classGuards, ...handlerGuards];
+      const hasOptionalJwt = allGuards.some((g) => g?.name === 'OptionalJwtAuthGuard');
+      if (hasOptionalJwt) {
+        return true;
+      }
+      throw new UnauthorizedException('Authentication required for tenant-protected resource.');
     }
 
     const rawRole = user.roleCode || user.role?.code || user.role;

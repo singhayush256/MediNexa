@@ -65,8 +65,12 @@ export class AttachmentController {
     @Res() res: Response,
   ) {
     const fileStream = await this.attachmentService.getFileStream(id, req.user);
-    res.setHeader('Content-Type', fileStream.mimeType);
-    res.setHeader('Content-Disposition', `inline; filename="${fileStream.fileName}"`);
+    const safeFileName = (fileStream.fileName || 'attachment')
+      .replace(/[\r\n"\\/]/g, '_')
+      .slice(0, 180);
+    res.setHeader('Content-Type', fileStream.mimeType || 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
     res.send(fileStream.buffer);
   }
 

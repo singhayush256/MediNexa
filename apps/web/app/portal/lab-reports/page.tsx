@@ -256,15 +256,15 @@ export default function PatientLabReportsPage() {
             });
             setReports([...localUnified, ...mapped]);
           } else {
-            setReports([...localUnified, ...DEFAULT_LAB_REPORTS]);
+            setReports(localUnified);
           }
         })
         .catch(() => {
-          setReports([...localUnified, ...DEFAULT_LAB_REPORTS]);
+          setReports(localUnified);
         })
         .finally(() => setLoading(false));
     } else {
-      setReports([...localUnified, ...DEFAULT_LAB_REPORTS]);
+      setReports(localUnified);
       setLoading(false);
     }
   }, []);

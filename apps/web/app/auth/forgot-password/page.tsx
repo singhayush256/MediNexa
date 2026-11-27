@@ -74,11 +74,14 @@ export default function ForgotPasswordPage() {
         throw new Error(data.message || 'Email address not registered.');
       }
 
-      setQrCodeUrl(data.qrCodeUrl || null);
-      setManualSetupKey(data.manualSetupKey || null);
-      setResetSessionToken(data.resetSessionToken || null);
+      setQrCodeUrl(null);
+      setManualSetupKey(null);
+      setResetSessionToken(null);
       setStep('TOTP_RESET');
-      setSuccessMessage(`Scan the QR code with Google Authenticator to reset your password.`);
+      setSuccessMessage(
+        data.message ||
+          'Enter the 6-digit verification code from your Google Authenticator app or recovery email.',
+      );
     } catch (err: any) {
       setError(err.message || 'Failed to verify email address. Please try again.');
     } finally {

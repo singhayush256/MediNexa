@@ -854,14 +854,15 @@ export class HrmsService implements OnModuleInit {
 
     const facility = employee.facility || (await this.prisma.facility.findUnique({ where: { id: employee.facilityId } }));
     const staffLoginId = employee.user?.staffId || employee.employeeCode;
-    const token = `inv_${Math.random().toString(36).substring(2)}${Date.now()}`;
+    const rawToken = `inv_${crypto.randomBytes(32).toString('hex')}`;
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
-    // Record or update invitation in database
+    // Record or update invitation in database (store SHA-256 hash, never plaintext token)
     await this.prisma.staffInvitation.upsert({
       where: { staffId: staffLoginId },
       update: {
-        token,
+        token: tokenHash,
         expiresAt,
         status: 'INVITED',
         invitedById: user.id || user.sub,
@@ -874,7 +875,7 @@ export class HrmsService implements OnModuleInit {
         roleCode: employee.user?.role?.code || employee.designation,
         department: employee.department,
         staffId: staffLoginId,
-        token,
+        token: tokenHash,
         status: 'INVITED',
         invitedById: user.id || user.sub,
         expiresAt,
@@ -904,7 +905,7 @@ export class HrmsService implements OnModuleInit {
       role: employee.user?.role?.code || employee.designation,
       department: employee.department,
       staffLoginId,
-      activationLink: `/portal/activate?token=${token}`,
+      activationLink: `/portal/activate?token=${rawToken}`,
       message: `Your MediNexa hospital account has been created. Use Staff ID ${staffLoginId} to access the MediNexa Hospital Portal.`,
       expiresAt,
     };

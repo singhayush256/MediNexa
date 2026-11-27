@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException, Logger } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { RoleCode } from '@medinexa/types';
 import { StartTrialDto } from './dto/start-trial.dto';
@@ -512,25 +513,99 @@ export class SubscriptionsService {
     };
   }
 
+  private readonly processedWebhookEvents = new Set<string>();
+
+  private verifyTimingSafeHmac(expectedHex: string, actualHex: string): boolean {
+    try {
+      const expectedBuf = Buffer.from(expectedHex, 'hex');
+      const actualBuf = Buffer.from(actualHex, 'hex');
+      return expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
+    } catch {
+      return false;
+    }
+  }
+
   // --- 10. WEBHOOK PROCESSING (STRIPE & RAZORPAY) ---
-  async handleStripeWebhook(payload: any) {
-    this.logger.log(`[STRIPE WEBHOOK RECEIVED] Event: ${payload?.type || payload?.event || 'payment_intent.succeeded'}`);
+  async handleStripeWebhook(payload: any, stripeSignature?: string, rawBody?: Buffer | string) {
+    const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+    if (!webhookSecret) {
+      throw new BadRequestException('Stripe webhook signing secret is not configured.');
+    }
+    if (!stripeSignature || typeof stripeSignature !== 'string') {
+      throw new ForbiddenException('Missing Stripe-Signature header.');
+    }
+
+    const parts = Object.fromEntries(
+      stripeSignature.split(',').map((kv) => {
+        const [k, v] = kv.split('=');
+        return [k?.trim(), v?.trim()];
+      }),
+    );
+    const timestamp = parts['t'];
+    const v1Signature = parts['v1'];
+    if (!timestamp || !v1Signature) {
+      throw new ForbiddenException('Malformed Stripe-Signature header.');
+    }
+
+    const bodyString = rawBody ? rawBody.toString('utf8') : JSON.stringify(payload ?? {});
+    const expectedSig = crypto
+      .createHmac('sha256', webhookSecret)
+      .update(`${timestamp}.${bodyString}`)
+      .digest('hex');
+
+    if (!this.verifyTimingSafeHmac(expectedSig, v1Signature)) {
+      throw new ForbiddenException('Invalid Stripe webhook signature.');
+    }
+
+    const eventId = payload?.id ? `stripe:${payload.id}` : null;
+    if (eventId && this.processedWebhookEvents.has(eventId)) {
+      return { received: true, gateway: 'STRIPE', status: 'ALREADY_PROCESSED' };
+    }
+    if (eventId) this.processedWebhookEvents.add(eventId);
+
+    this.logger.log(`[STRIPE WEBHOOK VERIFIED] Event: ${payload?.type || 'unknown'}`);
     return {
       received: true,
       processedAt: new Date().toISOString(),
       gateway: 'STRIPE',
-      event: payload?.type || 'invoice.payment_succeeded',
+      event: payload?.type || 'unknown',
       status: 'PROCESSED_SUCCESSFULLY',
     };
   }
 
-  async handleRazorpayWebhook(payload: any) {
-    this.logger.log(`[RAZORPAY WEBHOOK RECEIVED] Event: ${payload?.event || 'payment.captured'}`);
+  async handleRazorpayWebhook(payload: any, razorpaySignature?: string, rawBody?: Buffer | string) {
+    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET;
+    if (!webhookSecret) {
+      throw new BadRequestException('Razorpay webhook secret is not configured.');
+    }
+    if (!razorpaySignature || typeof razorpaySignature !== 'string') {
+      throw new ForbiddenException('Missing X-Razorpay-Signature header.');
+    }
+
+    const bodyString = rawBody ? rawBody.toString('utf8') : JSON.stringify(payload ?? {});
+    const expectedSig = crypto
+      .createHmac('sha256', webhookSecret)
+      .update(bodyString)
+      .digest('hex');
+
+    if (!this.verifyTimingSafeHmac(expectedSig, razorpaySignature)) {
+      throw new ForbiddenException('Invalid Razorpay webhook signature.');
+    }
+
+    const eventId = payload?.payload?.payment?.entity?.id
+      ? `rzp:${payload.event}:${payload.payload.payment.entity.id}`
+      : null;
+    if (eventId && this.processedWebhookEvents.has(eventId)) {
+      return { received: true, gateway: 'RAZORPAY', status: 'ALREADY_PROCESSED' };
+    }
+    if (eventId) this.processedWebhookEvents.add(eventId);
+
+    this.logger.log(`[RAZORPAY WEBHOOK VERIFIED] Event: ${payload?.event || 'unknown'}`);
     return {
       received: true,
       processedAt: new Date().toISOString(),
       gateway: 'RAZORPAY',
-      event: payload?.event || 'subscription.charged',
+      event: payload?.event || 'unknown',
       status: 'PROCESSED_SUCCESSFULLY',
     };
   }

@@ -1172,46 +1172,50 @@ export class AuthService {
 
   /**
    * Initiate forgot password verification via Google Authenticator (TOTP)
-   * Generates a Google Authenticator QR Code so the user can scan it and reset password securely without email OTP
+   * Initiate secure password recovery without leaking TOTP secrets.
+   * Enrolled 2FA users verify with their existing Google Authenticator / backup code;
+   * non-2FA users receive an out-of-band 6-digit PASSWORD_RESET OTP.
    */
   async forgotPasswordOtp(body: { email: string }) {
     const cleanEmail = this.otpService.validateEmail(body.email);
     const user = await this.prisma.user.findUnique({ where: { email: cleanEmail } });
     if (!user) {
-      throw new BadRequestException('Email address is not registered.');
+      return {
+        success: true,
+        email: cleanEmail,
+        message: 'If an account exists for this email, password recovery instructions have been prepared.',
+      };
     }
 
     // Check account lockout
     this.totpService.checkUserLockout(user);
 
-    // Generate Google Authenticator setup credentials (QR code, manual key, backup codes)
-    const setupResult = await this.totpService.generateSetupCredentials(cleanEmail, 'MediNexa');
-
-    // Create signed temporary session token containing setup payload (valid for 20 minutes)
-    const resetSessionToken = this.jwtService.sign(
-      {
-        purpose: 'RESET_PASSWORD_TOTP',
-        userId: user.id,
+    if (user.twoFactorEnabled && user.totpSecret) {
+      return {
+        success: true,
         email: cleanEmail,
-        encryptedSecret: setupResult.encryptedSecret,
-        hashedBackupCodes: setupResult.hashedBackupCodes,
-      },
-      { expiresIn: '20m' },
-    );
+        requiresExistingTotp: true,
+        message: 'Enter the 6-digit code from your enrolled Google Authenticator app (or a backup code) to reset your password.',
+      };
+    }
+
+    const otpResult = await this.otpService.generateAndSendOtp(cleanEmail, 'PASSWORD_RESET', {
+      userId: user.id,
+    });
 
     return {
       success: true,
       email: cleanEmail,
-      resetSessionToken,
-      qrCodeUrl: setupResult.qrCodeUrl,
-      manualSetupKey: setupResult.manualSetupKey,
-      otpauthUrl: setupResult.otpauthUrl,
-      message: 'Scan the QR code with Google Authenticator and enter the 6-digit verification code.',
+      requiresExistingTotp: false,
+      expiresInSeconds: otpResult.expiresInSeconds,
+      ...(otpResult.previewOtp ? { previewOtp: otpResult.previewOtp } : {}),
+      message: otpResult.message,
     };
   }
 
   /**
-   * Verify Google Authenticator (TOTP) code and reset password securely
+   * Verify existing Google Authenticator (TOTP) / backup code or out-of-band PASSWORD_RESET OTP
+   * and reset password securely. Never trusts client-supplied TOTP secrets or resetSessionTokens.
    */
   async resetPasswordOtp(body: {
     email: string;
@@ -1232,59 +1236,46 @@ export class AuthService {
 
     const user = await this.prisma.user.findUnique({ where: { email: cleanEmail } });
     if (!user) {
-      throw new BadRequestException('Email not registered');
+      throw new BadRequestException('Invalid verification code or email.');
     }
 
     // Check lockout
     this.totpService.checkUserLockout(user);
 
     const inputCode = (body.code || '').trim();
-    let codeValid = false;
-    let usedBackupIndex = -1;
-    let newEncryptedSecret: string | null = null;
-    let newHashedBackupCodes: string[] | null = null;
-
-    // 1. If resetSessionToken is present, decode and test against session secret
-    if (body.resetSessionToken) {
-      try {
-        const payload = this.jwtService.verify(body.resetSessionToken);
-        if (payload.purpose === 'RESET_PASSWORD_TOTP' && payload.email === cleanEmail) {
-          if (payload.encryptedSecret) {
-            const isValid = this.totpService.verifyCode(payload.encryptedSecret, inputCode);
-            if (isValid) {
-              codeValid = true;
-              newEncryptedSecret = payload.encryptedSecret;
-              newHashedBackupCodes = payload.hashedBackupCodes;
-            }
-          }
-        }
-      } catch (err: any) {
-        this.logger.warn(`[RESET PASSWORD] Token validation failed: ${err.message}`);
-      }
+    if (!inputCode) {
+      throw new BadRequestException('Verification code is required.');
     }
 
-    // 2. If not yet valid, check against user's existing Google Authenticator secret
-    if (!codeValid && user.totpSecret) {
-      codeValid = this.totpService.verifyCode(user.totpSecret, inputCode);
-      if (codeValid) {
-        newEncryptedSecret = user.totpSecret;
-        newHashedBackupCodes = user.backupCodes;
-      }
+    let codeValid = false;
+    let updatedBackupCodes: string[] | null = null;
 
-      // Check backup codes
+    // 1. If user has 2FA enrolled, verify ONLY against their existing stored TOTP secret or backup codes
+    if (user.twoFactorEnabled && user.totpSecret) {
+      codeValid = this.totpService.verifyCode(user.totpSecret, inputCode);
+
       if (!codeValid && user.backupCodes && user.backupCodes.length > 0) {
-        usedBackupIndex = this.totpCryptoService.verifyBackupCode(inputCode, user.backupCodes);
+        const usedBackupIndex = this.totpCryptoService.verifyBackupCode(inputCode, user.backupCodes);
         if (usedBackupIndex >= 0) {
           codeValid = true;
-          newEncryptedSecret = user.totpSecret;
-          newHashedBackupCodes = user.backupCodes.filter((_, i) => i !== usedBackupIndex);
+          updatedBackupCodes = user.backupCodes.filter((_, i) => i !== usedBackupIndex);
         }
+      }
+    } else {
+      // 2. Otherwise verify against the single-use, time-bound out-of-band PASSWORD_RESET OTP
+      try {
+        const otpCheck = await this.otpService.verifyOtp(cleanEmail, inputCode, 'PASSWORD_RESET');
+        if (otpCheck.success) {
+          codeValid = true;
+        }
+      } catch {
+        codeValid = false;
       }
     }
 
     if (!codeValid) {
       await this.totpService.handleFailedAttempt(user.id, user.failedTotpAttempts || 0);
-      throw new BadRequestException('Invalid 6-digit Google Authenticator code. Please check your authenticator app.');
+      throw new BadRequestException('Invalid or expired verification code.');
     }
 
     const passwordHash = await bcrypt.hash(body.newPassword, 10);
@@ -1292,16 +1283,37 @@ export class AuthService {
       where: { id: user.id },
       data: {
         passwordHash,
-        totpSecret: newEncryptedSecret || user.totpSecret,
-        twoFactorEnabled: true,
-        backupCodes: newHashedBackupCodes || user.backupCodes,
+        ...(updatedBackupCodes ? { backupCodes: updatedBackupCodes } : {}),
         failedTotpAttempts: 0,
         totpLockedUntil: null,
       },
     });
 
-    this.logger.log(`[PASSWORD RESET] Successfully reset password via Google Authenticator for ${cleanEmail}`);
-    return { success: true, message: 'Password reset successfully with Google Authenticator. You can now log in with your new password.' };
+    // Revoke all active refresh tokens after password reset
+    try {
+      await this.refreshTokenService.revokeAllUserTokens(user.id);
+    } catch (e: any) {
+      this.logger.warn(`[PASSWORD RESET] Failed to revoke refresh tokens for ${user.id}: ${e?.message}`);
+    }
+
+    // Audit security-sensitive password reset
+    try {
+      await this.prisma.auditEvent.create({
+        data: {
+          userId: user.id,
+          role: 'USER',
+          facilityId: user.facilityId || null,
+          action: 'PASSWORD_RESET_COMPLETED',
+          resource: `User:${user.id}`,
+          details: JSON.stringify({ email: cleanEmail, method: user.twoFactorEnabled ? 'EXISTING_TOTP' : 'EMAIL_OTP' }),
+        },
+      });
+    } catch {
+      // Non-blocking audit write
+    }
+
+    this.logger.log(`[PASSWORD RESET] Successfully reset password for ${cleanEmail}`);
+    return { success: true, message: 'Password reset successfully. You can now log in with your new password.' };
   }
 
   async getMe(userId: string): Promise<UserDto> {

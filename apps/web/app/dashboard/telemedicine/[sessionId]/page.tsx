@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { TelemedicineVideoRoom } from '@/components/telemedicine/TelemedicineVideoRoom';
 
 interface SessionData {
   id: string;
@@ -260,43 +261,18 @@ export default function VirtualConsultationRoomPage({ params }: { params: { sess
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Video Area */}
         <div className="lg:col-span-2 space-y-4">
-          <div className="relative bg-slate-900 rounded-3xl overflow-hidden aspect-video flex items-center justify-center shadow-2xl border border-slate-800">
-            {/* Simulated Remote Video Feed */}
-            {isCamOn ? (
-              <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950">
-                <div className="text-center space-y-3">
-                  <div className="w-24 h-24 rounded-full bg-slate-800 border-2 border-emerald-500 flex items-center justify-center mx-auto shadow-inner text-3xl">
-                    🩺
-                  </div>
-                  <span className="text-sm font-bold text-slate-200 block">
-                    {session.status === 'LIVE' ? 'HD Secure WebRTC Video Stream' : 'Waiting for doctor to begin consultation...'}
-                  </span>
-                </div>
-              </div>
-            ) : (
-              <div className="text-slate-500 font-bold text-xs">Camera Turned Off</div>
-            )}
-
-            {/* Self Picture-in-Picture Preview */}
-            <div className="absolute bottom-4 right-4 w-36 aspect-video bg-slate-800 rounded-xl border border-slate-700 overflow-hidden shadow-lg flex items-center justify-center text-[10px] text-slate-400 font-bold">
-              Self Preview
-            </div>
-
-            {/* In-Call Controls Overlay */}
-            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center space-x-3 bg-slate-950/80 backdrop-blur-md px-4 py-2 rounded-2xl border border-slate-800">
-              <button
-                onClick={() => setIsMicOn(!isMicOn)}
-                className={`p-2.5 rounded-xl font-bold text-xs transition ${isMicOn ? 'bg-slate-800 text-white hover:bg-slate-700' : 'bg-red-600 text-white'}`}
-              >
-                {isMicOn ? '🎙️ Mic On' : '🔇 Muted'}
-              </button>
-              <button
-                onClick={() => setIsCamOn(!isCamOn)}
-                className={`p-2.5 rounded-xl font-bold text-xs transition ${isCamOn ? 'bg-slate-800 text-white hover:bg-slate-700' : 'bg-red-600 text-white'}`}
-              >
-                {isCamOn ? '📹 Cam On' : '🚫 Cam Off'}
-              </button>
-            </div>
+          <div className="bg-slate-950 rounded-3xl p-4 shadow-2xl border border-slate-800">
+            <TelemedicineVideoRoom
+              sessionId={params.sessionId}
+              localRole="DOCTOR"
+              localLabel="You (Doctor)"
+              remoteLabel={
+                session.patient?.user
+                  ? `${session.patient.user.firstName} ${session.patient.user.lastName}`
+                  : 'Patient'
+              }
+              onEndCall={handleEndConsultation}
+            />
           </div>
 
           {/* In-Session Doctor Quick CTAs */}

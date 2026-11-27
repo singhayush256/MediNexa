@@ -110,23 +110,38 @@ export default function PatientPrescriptionsPage() {
   const [loading, setLoading] = useState(true);
   const [refillAlert, setRefillAlert] = useState<string | null>(null);
 
-  const loadPrescriptions = () => {
-    let isRealUser = false;
+  const loadPrescriptions = async () => {
+    let isDemoUser = false;
+    let token: string | null = null;
     if (typeof window !== 'undefined') {
+      token = localStorage.getItem('medinexa_token') || localStorage.getItem('token');
       try {
         const rawUser = localStorage.getItem('medinexa_user');
         if (rawUser) {
           const u = JSON.parse(rawUser);
-          if (u && !u.isDemo) {
-            isRealUser = true;
+          isDemoUser = u?.isDemo === true;
+        }
+      } catch {}
+    }
+
+    let baseList: any[] = [];
+    if (token) {
+      try {
+        const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api/v1';
+        const res = await fetch(`${apiUrl}/patient-portal/prescriptions`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data)) {
+            baseList = data;
           }
         }
       } catch {}
     }
 
-    let baseList = isRealUser
-      ? []
-      : [
+    if (baseList.length === 0 && isDemoUser) {
+      baseList = [
           {
             id: 'rx-lab-1',
             drugName: 'Pan 40 (Pantoprazole 40mg)',
@@ -186,6 +201,7 @@ export default function PatientPrescriptionsPage() {
             purchaseStatus: 'BOUGHT',
           },
         ];
+    }
 
     if (typeof window !== 'undefined') {
       try {
@@ -193,7 +209,7 @@ export default function PatientPrescriptionsPage() {
         if (stored) {
           const parsed = JSON.parse(stored);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            if (isRealUser) {
+            if (!isDemoUser) {
               baseList = parsed;
             } else {
               const ids = new Set(parsed.map((p: any) => p.id));

@@ -10,7 +10,7 @@ import { SecurityAuditInterceptor } from './common/interceptors/security-audit.i
 import { InputSanitizerMiddleware } from './common/middleware/input-sanitizer.middleware';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, { rawBody: true });
 
   // Register global structured exception filter with error logging
   app.useGlobalFilters(new HttpExceptionFilter());

@@ -9,10 +9,11 @@ import {
   OnGatewayDisconnect,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { BedStatusChangedEvent } from '@medinexa/types';
+import { BedStatusChangedEvent, RoleCode } from '@medinexa/types';
 import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { ClinicalEventBusService } from '../../common/events/clinical-event-bus.service';
 import { isAllowedCorsOrigin } from '../../common/utils/cors-origin.util';
+import { PrismaService } from '../../prisma/prisma.service';
 import * as jwt from 'jsonwebtoken';
 
 @WebSocketGateway({
@@ -33,6 +34,7 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
 
   constructor(
     @Optional() private readonly clinicalEventBus?: ClinicalEventBusService,
+    @Optional() private readonly prisma?: PrismaService,
   ) {}
 
   onModuleInit() {
@@ -75,20 +77,26 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
 
   private extractAndVerifyUser(client: Socket): any {
     try {
+      const isProduction = process.env.NODE_ENV === 'production';
       const rawToken =
         client.handshake.auth?.token ||
         (client.handshake.headers?.authorization?.startsWith('Bearer ')
           ? client.handshake.headers.authorization.slice(7)
           : client.handshake.headers?.authorization) ||
-        (client.handshake.query?.token as string);
+        (!isProduction ? (client.handshake.query?.token as string) : undefined);
 
       if (!rawToken) {
         return null;
       }
 
-      const jwtSecret =
-        process.env.JWT_SECRET || 'medinexa-dev-jwt-secret-key-change-in-production-day2';
-      const decoded: any = jwt.verify(rawToken, jwtSecret);
+      const devFallback = 'medinexa-dev-jwt-secret-key-change-in-production-day2';
+      const jwtSecret = process.env.JWT_SECRET;
+      if (isProduction && (!jwtSecret || jwtSecret === devFallback)) {
+        this.logger.error('CRITICAL: JWT_SECRET missing or using dev fallback in production WebSocket Gateway!');
+        return null;
+      }
+
+      const decoded: any = jwt.verify(rawToken, jwtSecret || devFallback);
       return decoded;
     } catch {
       return null;
@@ -106,14 +114,9 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
       if (user.facilityId) {
         client.join(`facility_${user.facilityId}`);
       }
-    } else {
-      // In non-production environments, allow development query params for local frontend mocking
-      const isProduction = process.env.NODE_ENV === 'production';
-      if (!isProduction) {
-        const handshakeQuery = client.handshake.query;
-        if (handshakeQuery.facilityId) client.join(`facility_${handshakeQuery.facilityId}`);
-        if (handshakeQuery.userId) client.join(`user_${handshakeQuery.userId}`);
-      }
+    } else if (process.env.NODE_ENV === 'production') {
+      this.logger.warn(`[WEBSOCKET AUTH] Disconnecting unauthenticated WebSocket client ${client.id}`);
+      client.disconnect(true);
     }
   }
 
@@ -195,18 +198,14 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
   }
 
   emitBedStatusChanged(event: BedStatusChangedEvent) {
-    if (this.server) {
-      this.server.emit('bed.status.changed', event);
-      if (event.facilityId) {
-        this.server.to(`facility_${event.facilityId}`).emit('bed.status.changed', event);
-      }
+    if (this.server && event.facilityId) {
+      this.server.to(`facility_${event.facilityId}`).emit('bed.status.changed', event);
     }
   }
 
   emitBedOccupancyUpdated(facilityId: string, stats: any) {
-    if (this.server) {
+    if (this.server && facilityId) {
       const payload = { facilityId, stats, timestamp: new Date().toISOString() };
-      this.server.emit('bed.occupancy.updated', payload);
       this.server.to(`facility_${facilityId}`).emit('bed.occupancy.updated', payload);
     }
   }
@@ -214,7 +213,6 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
   emitBedTransferCompleted(transferData: any) {
     if (this.server) {
       const payload = { ...transferData, timestamp: new Date().toISOString() };
-      this.server.emit('bed.transfer.completed', payload);
       if (transferData.facilityId) {
         this.server.to(`facility_${transferData.facilityId}`).emit('bed.transfer.completed', payload);
       }
@@ -227,9 +225,11 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
   emitBedBookingCreated(bookingData: any) {
     if (this.server) {
       const payload = { ...bookingData, timestamp: new Date().toISOString() };
-      this.server.emit('bed.booking.created', payload);
       if (bookingData.facilityId) {
         this.server.to(`facility_${bookingData.facilityId}`).emit('bed.booking.created', payload);
+      }
+      if (bookingData.patientUserId) {
+        this.server.to(`user_${bookingData.patientUserId}`).emit('bed.booking.created', payload);
       }
     }
   }
@@ -237,7 +237,6 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
   emitAdmissionCreated(admissionData: any) {
     if (this.server) {
       const payload = { ...admissionData, timestamp: new Date().toISOString() };
-      this.server.emit('admission.created', payload);
       if (admissionData.facilityId) {
         this.server.to(`facility_${admissionData.facilityId}`).emit('admission.created', payload);
       }
@@ -250,7 +249,6 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
   emitAdmissionDischarged(dischargeData: any) {
     if (this.server) {
       const payload = { ...dischargeData, timestamp: new Date().toISOString() };
-      this.server.emit('admission.discharged', payload);
       if (dischargeData.facilityId) {
         this.server.to(`facility_${dischargeData.facilityId}`).emit('admission.discharged', payload);
       }
@@ -263,9 +261,11 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
   emitNotificationCreated(notification: any) {
     if (this.server) {
       const payload = { ...notification, timestamp: notification.createdAt || new Date().toISOString() };
-      this.server.emit('notification.created', payload);
       if (notification.userId) {
         this.server.to(`user_${notification.userId}`).emit('notification.created', payload);
+      }
+      if (notification.facilityId) {
+        this.server.to(`facility_${notification.facilityId}`).emit('notification.created', payload);
       }
     }
   }
@@ -273,7 +273,6 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
   emitAppointmentStatusChanged(appointmentData: any) {
     if (this.server) {
       const payload = { ...appointmentData, timestamp: new Date().toISOString() };
-      this.server.emit('appointment.status.changed', payload);
       if (appointmentData.facilityId) {
         this.server.to(`facility_${appointmentData.facilityId}`).emit('appointment.status.changed', payload);
       }
@@ -284,12 +283,9 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
   }
 
   emitQueueStatusChanged(queueData: any) {
-    if (this.server) {
+    if (this.server && queueData.facilityId) {
       const payload = { ...queueData, timestamp: new Date().toISOString() };
-      this.server.emit('queue.status.changed', payload);
-      if (queueData.facilityId) {
-        this.server.to(`facility_${queueData.facilityId}`).emit('queue.status.changed', payload);
-      }
+      this.server.to(`facility_${queueData.facilityId}`).emit('queue.status.changed', payload);
     }
   }
 
@@ -328,11 +324,13 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
         updatedByRole: commData.updatedByRole,
         timestamp: commData.timestamp || new Date().toISOString(),
       };
-      this.server.emit('medicine.communication.changed', payload);
-      this.server.emit('MEDICINE_COMMUNICATION_CHANGED', payload);
       if (commData.facilityId) {
         this.server.to(`facility_${commData.facilityId}`).emit('medicine.communication.changed', payload);
         this.server.to(`facility_${commData.facilityId}`).emit('MEDICINE_COMMUNICATION_CHANGED', payload);
+      }
+      if (commData.patientUserId) {
+        this.server.to(`user_${commData.patientUserId}`).emit('medicine.communication.changed', payload);
+        this.server.to(`user_${commData.patientUserId}`).emit('MEDICINE_COMMUNICATION_CHANGED', payload);
       }
     }
   }
@@ -362,6 +360,128 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
         this.server.to(`user_${targetUserId}`).emit('PATIENT_PROFILE_UPDATED', payload);
       }
     }
+  }
+
+  // =========================================================================
+  // Authenticated & Session-Authorized WebRTC Telemedicine Signaling
+  // =========================================================================
+
+  private async verifyTelemedicineAuthorization(client: Socket, sessionId: string): Promise<any | null> {
+    const user = (client as any).user || this.extractAndVerifyUser(client);
+    if (!user || !sessionId) return null;
+
+    if (!this.prisma) {
+      return user;
+    }
+
+    const session = await this.prisma.telemedicineSession.findUnique({
+      where: { id: sessionId },
+      include: { doctor: true, patient: true },
+    });
+    if (!session) return null;
+
+    const userRole = (user.roleCode || user.role?.code || user.role || '').toUpperCase();
+    const userId = user.sub || user.id;
+    const userFacilityId = user.facilityId || user.facility?.id;
+
+    if (userRole === RoleCode.MEDINEXA_ADMIN || userRole === RoleCode.SUPER_ADMIN) {
+      return user;
+    }
+
+    if (userFacilityId && session.facilityId !== userFacilityId) {
+      return null;
+    }
+
+    const isDoctor = session.doctor?.userId === userId || session.doctorId === user.doctorProfile?.id;
+    const isPatient = session.patient?.userId === userId || session.patientId === user.patientProfile?.id;
+    const isFacilityAdmin = userRole === RoleCode.HOSPITAL_ADMIN;
+
+    if (!isDoctor && !isPatient && !isFacilityAdmin) {
+      return null;
+    }
+    return user;
+  }
+
+  @SubscribeMessage('telemed:join')
+  async handleTelemedJoin(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { sessionId: string },
+  ) {
+    if (!data?.sessionId) return;
+    const user = await this.verifyTelemedicineAuthorization(client, data.sessionId);
+    if (!user) {
+      client.emit('telemed:error', {
+        sessionId: data.sessionId,
+        message: 'Unauthorized to join this telemedicine consultation room.',
+      });
+      return;
+    }
+
+    const room = `telemed_${data.sessionId}`;
+    client.join(room);
+    const rooms: Set<string> = (client as any).telemedRooms || new Set<string>();
+    rooms.add(data.sessionId);
+    (client as any).telemedRooms = rooms;
+
+    const userId = user.sub || user.id;
+    const role = (user.roleCode || user.role?.code || user.role || '').toUpperCase();
+    client.to(room).emit('telemed:peer-joined', {
+      sessionId: data.sessionId,
+      userId,
+      role,
+    });
+  }
+
+  @SubscribeMessage('telemed:offer')
+  handleTelemedOffer(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { sessionId: string; sdp: any },
+  ) {
+    const rooms: Set<string> | undefined = (client as any).telemedRooms;
+    if (!data?.sessionId || !data?.sdp || !rooms?.has(data.sessionId)) return;
+    client.to(`telemed_${data.sessionId}`).emit('telemed:offer', {
+      sessionId: data.sessionId,
+      sdp: data.sdp,
+    });
+  }
+
+  @SubscribeMessage('telemed:answer')
+  handleTelemedAnswer(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { sessionId: string; sdp: any },
+  ) {
+    const rooms: Set<string> | undefined = (client as any).telemedRooms;
+    if (!data?.sessionId || !data?.sdp || !rooms?.has(data.sessionId)) return;
+    client.to(`telemed_${data.sessionId}`).emit('telemed:answer', {
+      sessionId: data.sessionId,
+      sdp: data.sdp,
+    });
+  }
+
+  @SubscribeMessage('telemed:ice-candidate')
+  handleTelemedIceCandidate(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { sessionId: string; candidate: any },
+  ) {
+    const rooms: Set<string> | undefined = (client as any).telemedRooms;
+    if (!data?.sessionId || !data?.candidate || !rooms?.has(data.sessionId)) return;
+    client.to(`telemed_${data.sessionId}`).emit('telemed:ice-candidate', {
+      sessionId: data.sessionId,
+      candidate: data.candidate,
+    });
+  }
+
+  @SubscribeMessage('telemed:leave')
+  handleTelemedLeave(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { sessionId: string },
+  ) {
+    if (!data?.sessionId) return;
+    const room = `telemed_${data.sessionId}`;
+    client.leave(room);
+    const rooms: Set<string> | undefined = (client as any).telemedRooms;
+    rooms?.delete(data.sessionId);
+    client.to(room).emit('telemed:peer-left', { sessionId: data.sessionId });
   }
 }
 

@@ -1,15 +1,101 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Video, Mic, ShieldCheck, CheckCircle2, Clock, AlertCircle } from 'lucide-react';
+import { ArrowLeft, Video, ShieldCheck, Calendar, RefreshCw, AlertCircle } from 'lucide-react';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { Button, Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui';
+import { TelemedicineVideoRoom } from '@/components/telemedicine/TelemedicineVideoRoom';
+import { getApiBaseUrl } from '@/lib/api-config';
+
+interface TelemedSession {
+  id: string;
+  roomName: string;
+  status: string;
+  scheduledStartTime?: string;
+  doctor?: {
+    specialty?: { name?: string };
+    user?: { firstName: string; lastName: string };
+  };
+  facility?: { name: string };
+}
 
 export default function PatientTelemedicinePage() {
-  const [micActive, setMicActive] = useState(true);
-  const [camActive, setCamActive] = useState(true);
-  const [isInCall, setIsInCall] = useState(false);
+  const [sessions, setSessions] = useState<TelemedSession[]>([]);
+  const [activeSession, setActiveSession] = useState<TelemedSession | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [joining, setJoining] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const apiUrl = getApiBaseUrl();
+
+  const fetchMySessions = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    const token =
+      typeof window !== 'undefined'
+        ? localStorage.getItem('medinexa_token') || localStorage.getItem('token')
+        : null;
+
+    if (!token) {
+      setErrorMsg('Please sign in to access your authorized telemedicine consultations.');
+      setLoading(false);
+      return;
+    }
+
+    try {
+      const res = await fetch(`${apiUrl}/telemedicine/my-sessions`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.message || 'Unable to load telemedicine sessions.');
+      }
+      const data = await res.json();
+      setSessions(Array.isArray(data) ? data : []);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Unable to fetch telemedicine consultations.');
+    } finally {
+      setLoading(false);
+    }
+  }, [apiUrl]);
+
+  useEffect(() => {
+    fetchMySessions();
+  }, [fetchMySessions]);
+
+  const handleJoinSession = async (session: TelemedSession) => {
+    const token =
+      typeof window !== 'undefined'
+        ? localStorage.getItem('medinexa_token') || localStorage.getItem('token')
+        : null;
+    if (!token) {
+      setErrorMsg('Authentication required to join consultation.');
+      return;
+    }
+
+    setJoining(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`${apiUrl}/telemedicine/session/${session.id}/join`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ deviceInfo: typeof navigator !== 'undefined' ? navigator.userAgent : 'Web Client' }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.message || 'Not authorized to join this consultation.');
+      }
+      setActiveSession(session);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Unable to join consultation room.');
+    } finally {
+      setJoining(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#020617] text-slate-900 dark:text-slate-100 font-sans transition-colors duration-200">
@@ -33,146 +119,141 @@ export default function PatientTelemedicinePage() {
       </header>
 
       <main className="max-w-5xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
-        <div>
-          <h1 className="text-2xl font-extrabold text-slate-950 dark:text-slate-50 tracking-tight">
-            Telemedicine Consultation Room
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Encrypted, peer-to-peer virtual consultation with your attending physician.
-          </p>
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-extrabold text-slate-950 dark:text-slate-50 tracking-tight">
+              Telemedicine Consultation Room
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Authenticated peer-to-peer WebRTC video consultation with your attending physician.
+            </p>
+          </div>
+          {!activeSession && (
+            <button
+              type="button"
+              onClick={fetchMySessions}
+              className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Refresh
+            </button>
+          )}
         </div>
 
-        {isInCall ? (
-          /* Active Call View */
+        {errorMsg && (
+          <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-200 flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {activeSession ? (
           <div className="rounded-3xl bg-slate-950 text-white overflow-hidden shadow-2xl p-6 sm:p-8 space-y-6">
             <div className="flex items-center justify-between border-b border-slate-800 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-3 h-3 rounded-full bg-emerald-500 animate-ping" />
-                <div>
-                  <h3 className="text-sm font-bold">Consultation with Dr. Rajesh Singh</h3>
-                  <p className="text-[11px] text-slate-400">Cardiology Specialist • HD Encrypted Session</p>
-                </div>
+              <div>
+                <h3 className="text-sm font-bold">
+                  Consultation with{' '}
+                  {activeSession.doctor?.user
+                    ? `Dr. ${activeSession.doctor.user.firstName} ${activeSession.doctor.user.lastName}`
+                    : 'Attending Doctor'}
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  {activeSession.facility?.name || 'MediNexa Telehealth'} • Room {activeSession.roomName}
+                </p>
               </div>
-              <span className="text-xs font-mono font-bold bg-slate-800 px-3 py-1 rounded-full">
-                08:42
+              <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                {activeSession.status}
               </span>
             </div>
 
-            <div className="relative aspect-video rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-center overflow-hidden">
-              <div className="text-center space-y-3">
-                <div className="w-20 h-20 rounded-full bg-blue-600 text-white font-black text-2xl flex items-center justify-center mx-auto shadow-xl">
-                  R
-                </div>
-                <h4 className="font-bold text-sm">Dr. Rajesh Singh (Speaking)</h4>
-                <p className="text-xs text-slate-400">"Your recovery vitals look stable. Let's discuss your medication titration."</p>
-              </div>
-
-              {/* Patient Self-View in corner */}
-              <div className="absolute bottom-4 right-4 w-36 sm:w-48 aspect-video rounded-xl bg-slate-800 border-2 border-slate-700 flex items-center justify-center text-xs text-slate-400 shadow-lg">
-                Self View (Active)
-              </div>
-            </div>
-
-            {/* Bottom Controls */}
-            <div className="flex items-center justify-center gap-4 pt-2">
-              <button
-                onClick={() => setMicActive(!micActive)}
-                className={`p-3.5 rounded-2xl font-bold text-xs transition cursor-pointer ${
-                  micActive ? 'bg-slate-800 hover:bg-slate-700 text-white' : 'bg-rose-600 text-white'
-                }`}
-              >
-                <Mic className="w-5 h-5" />
-              </button>
-              <button
-                onClick={() => setCamActive(!camActive)}
-                className={`p-3.5 rounded-2xl font-bold text-xs transition cursor-pointer ${
-                  camActive ? 'bg-slate-800 hover:bg-slate-700 text-white' : 'bg-rose-600 text-white'
-                }`}
-              >
-                <Video className="w-5 h-5" />
-              </button>
-              <Button
-                variant="danger"
-                size="md"
-                onClick={() => setIsInCall(false)}
-                className="px-6 rounded-2xl font-bold"
-              >
-                Leave Session
-              </Button>
-            </div>
+            <TelemedicineVideoRoom
+              sessionId={activeSession.id}
+              localRole="PATIENT"
+              localLabel="You (Patient)"
+              remoteLabel={
+                activeSession.doctor?.user
+                  ? `Dr. ${activeSession.doctor.user.firstName} ${activeSession.doctor.user.lastName}`
+                  : 'Doctor'
+              }
+              onEndCall={() => setActiveSession(null)}
+            />
           </div>
         ) : (
-          /* Pre-Call Waiting Room */
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <Card className="md:col-span-2">
-              <CardHeader>
-                <CardTitle>Virtual Waiting Room Check-In</CardTitle>
-                <CardDescription>Test audio and video devices prior to joining</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                <div className="aspect-video rounded-2xl bg-slate-900 flex flex-col items-center justify-center text-white space-y-3 relative overflow-hidden">
-                  <div className="w-16 h-16 rounded-full bg-slate-800 flex items-center justify-center text-blue-400">
-                    <Video className="w-8 h-8" />
-                  </div>
-                  <div className="text-xs text-slate-400">Camera preview active</div>
-                  <div className="absolute bottom-4 flex items-center gap-2">
-                    <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1.5">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Mic Ready
-                    </span>
-                    <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1.5">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Camera Ready
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between pt-2">
-                  <div className="text-xs text-slate-500 flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 text-emerald-500" />
-                    <span>256-bit WebRTC Encrypted Session</span>
-                  </div>
-
-                  <Button
-                    variant="primary"
-                    size="md"
-                    onClick={() => setIsInCall(true)}
-                    icon={<Video className="w-4 h-4" />}
+          <Card>
+            <CardHeader>
+              <CardTitle>Your Scheduled Video Consultations</CardTitle>
+              <CardDescription>
+                Select an authorized consultation session to connect your live camera and microphone
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {loading ? (
+                <p className="text-xs text-slate-500">Loading your telemedicine sessions...</p>
+              ) : sessions.length === 0 ? (
+                <div className="py-8 text-center space-y-3">
+                  <Video className="w-10 h-10 text-slate-400 mx-auto" />
+                  <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                    No telemedicine consultations scheduled yet
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Book a video consultation with a verified doctor to start a two-way call.
+                  </p>
+                  <Link
+                    href="/portal/appointments"
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
                   >
-                    Enter Consultation Room
-                  </Button>
+                    <Calendar className="w-4 h-4" />
+                    Book Consultation
+                  </Link>
                 </div>
-              </CardContent>
-            </Card>
+              ) : (
+                <div className="space-y-3">
+                  {sessions.map((s) => {
+                    const docName = s.doctor?.user
+                      ? `Dr. ${s.doctor.user.firstName} ${s.doctor.user.lastName}`
+                      : 'Attending Physician';
+                    const isClosed = s.status === 'COMPLETED' || s.status === 'CANCELLED';
+                    return (
+                      <div
+                        key={s.id}
+                        className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-bold">{docName}</span>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800">
+                              {s.status}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {s.facility?.name || 'MediNexa Hospital'} • Room {s.roomName}
+                            {s.scheduledStartTime
+                              ? ` • ${new Date(s.scheduledStartTime).toLocaleString()}`
+                              : ''}
+                          </p>
+                        </div>
 
-            <div className="space-y-4">
-              <Card>
-                <CardHeader>
-                  <CardTitle>Session Details</CardTitle>
-                  <CardDescription>Physician info</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3 text-xs">
-                  <div>
-                    <span className="text-[10px] font-bold text-slate-400 uppercase">Doctor</span>
-                    <div className="font-bold text-slate-900 dark:text-slate-100">Dr. Rajesh Singh</div>
-                    <div className="text-blue-600 dark:text-blue-400">Cardiology Specialist</div>
-                  </div>
-                  <div>
-                    <span className="text-[10px] font-bold text-slate-400 uppercase">Scheduled Time</span>
-                    <div className="font-semibold text-slate-700 dark:text-slate-300">Today at 10:30 AM</div>
-                  </div>
-                </CardContent>
-              </Card>
-
-              <div className="p-4 rounded-2xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/60 text-xs text-blue-900 dark:text-blue-300 space-y-1">
-                <div className="font-bold flex items-center gap-1">
-                  <Clock className="w-3.5 h-3.5 text-blue-500" />
-                  <span>Doctor is in consultation</span>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={joining || isClosed}
+                          onClick={() => handleJoinSession(s)}
+                          icon={<Video className="w-4 h-4" />}
+                        >
+                          {isClosed ? s.status : joining ? 'Joining...' : 'Join Video Call'}
+                        </Button>
+                      </div>
+                    );
+                  })}
                 </div>
-                <p className="text-[11px] text-blue-700 dark:text-blue-400 leading-snug">
-                  You are next in queue. The consultation will automatically connect once the doctor enters.
-                </p>
+              )}
+
+              <div className="pt-2 flex items-center gap-2 text-xs text-slate-500">
+                <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                <span>End-to-end WebRTC DTLS-SRTP media encryption with session-level authorization</span>
               </div>
-            </div>
-          </div>
+            </CardContent>
+          </Card>
         )}
       </main>
     </div>

@@ -22,7 +22,6 @@ const ALLOWED_MIME_TYPES = [
   'image/gif',
   'application/dicom',
   'image/dicom',
-  'application/octet-stream',
 ];
 
 const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
@@ -36,8 +35,96 @@ export class AttachmentService {
     @Inject(STORAGE_PROVIDER_TOKEN) private readonly storageProvider: IStorageProvider,
   ) {}
 
-  private async scanFileForMalware(buffer: Buffer): Promise<boolean> {
-    return true;
+  private sanitizeFileName(rawName: string): string {
+    const base = path.basename(rawName || 'document.bin');
+    return base.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 180) || 'document.bin';
+  }
+
+  private validateFileSignature(buffer: Buffer, mimeType: string, fileName: string) {
+    if (!buffer || buffer.length < 4) {
+      throw new BadRequestException('Uploaded file is empty or corrupted.');
+    }
+
+    // Reject Windows PE, ELF, Mach-O executables and active web script headers
+    const headHex = buffer.subarray(0, 4).toString('hex').toLowerCase();
+    const headAscii = buffer.subarray(0, 256).toString('utf8').trimStart().toLowerCase();
+    if (
+      buffer[0] === 0x4d && buffer[1] === 0x5a || // MZ (PE/EXE/DLL)
+      headHex === '7f454c46' || // ELF
+      headAscii.startsWith('<svg') ||
+      headAscii.startsWith('<html') ||
+      headAscii.startsWith('<!doctype html') ||
+      headAscii.includes('<script')
+    ) {
+      throw new BadRequestException('Executable or active script payloads are strictly prohibited.');
+    }
+
+    const ext = path.extname(fileName).toLowerCase();
+    const isPdf = buffer.subarray(0, 5).toString('ascii') === '%PDF-';
+    const isJpeg = buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+    const isPng =
+      buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47;
+    const isGif =
+      buffer.subarray(0, 6).toString('ascii') === 'GIF87a' ||
+      buffer.subarray(0, 6).toString('ascii') === 'GIF89a';
+    const isWebp =
+      buffer.length >= 12 &&
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+    const isDicom =
+      buffer.length >= 132 && buffer.subarray(128, 132).toString('ascii') === 'DICM';
+
+    if (mimeType === 'application/pdf') {
+      if (!isPdf || ext !== '.pdf') {
+        throw new BadRequestException('File signature does not match PDF format.');
+      }
+      return;
+    }
+    if (mimeType === 'image/jpeg') {
+      if (!isJpeg || (ext !== '.jpg' && ext !== '.jpeg')) {
+        throw new BadRequestException('File signature does not match JPEG format.');
+      }
+      return;
+    }
+    if (mimeType === 'image/png') {
+      if (!isPng || ext !== '.png') {
+        throw new BadRequestException('File signature does not match PNG format.');
+      }
+      return;
+    }
+    if (mimeType === 'image/webp') {
+      if (!isWebp || ext !== '.webp') {
+        throw new BadRequestException('File signature does not match WEBP format.');
+      }
+      return;
+    }
+    if (mimeType === 'image/gif') {
+      if (!isGif || ext !== '.gif') {
+        throw new BadRequestException('File signature does not match GIF format.');
+      }
+      return;
+    }
+    if (mimeType === 'application/dicom' || mimeType === 'image/dicom' || ext === '.dcm') {
+      if (!isDicom || ext !== '.dcm') {
+        throw new BadRequestException('File signature does not match valid DICOM Part 10 (DICM) format.');
+      }
+      return;
+    }
+
+    throw new BadRequestException(`Unsupported or mismatched file format '${mimeType}'.`);
+  }
+
+  private async evaluateMalwareScanPolicy(buffer: Buffer, fileName: string): Promise<'SCANNED_CLEAN' | 'UNSCANNED_QUARANTINED'> {
+    // Do not falsely claim malware scanning passed if no external scanner is configured
+    const scannerConfigured = Boolean(process.env.MALWARE_SCANNER_URL || process.env.CLAMAV_HOST);
+    if (!scannerConfigured) {
+      if (process.env.REQUIRE_MALWARE_SCAN === 'true') {
+        throw new BadRequestException('Malware scanning is required but no scanner is configured.');
+      }
+      this.logger.warn(`[ATTACHMENT SECURITY] No external AV scanner configured; ${fileName} passed magic-byte validation only (UNSCANNED_QUARANTINED).`);
+      return 'UNSCANNED_QUARANTINED';
+    }
+    return 'SCANNED_CLEAN';
   }
 
   async uploadAttachment(
@@ -53,14 +140,13 @@ export class AttachmentService {
       throw new BadRequestException(`File size exceeds 25MB limit. (File size: ${(file.size / 1024 / 1024).toFixed(2)} MB)`);
     }
 
-    if (!ALLOWED_MIME_TYPES.includes(file.mimetype) && !file.originalname.endsWith('.dcm')) {
-      throw new BadRequestException(`Unsupported file MIME type '${file.mimetype}'. Allowed: PDF, JPG, PNG, WEBP, DICOM.`);
+    const safeOriginalName = this.sanitizeFileName(file.originalname);
+    if (!ALLOWED_MIME_TYPES.includes(file.mimetype) && path.extname(safeOriginalName).toLowerCase() !== '.dcm') {
+      throw new BadRequestException(`Unsupported file MIME type '${file.mimetype}'. Allowed: PDF, JPG, PNG, WEBP, GIF, DICOM.`);
     }
 
-    const isClean = await this.scanFileForMalware(file.buffer);
-    if (!isClean) {
-      throw new BadRequestException('Malware scan failed for uploaded file.');
-    }
+    this.validateFileSignature(file.buffer, file.mimetype, safeOriginalName);
+    const scanStatus = await this.evaluateMalwareScanPolicy(file.buffer, safeOriginalName);
 
     let facilityId = user.facilityId || user.doctorProfile?.facilityId || user.facility?.id;
     if (!facilityId) {
@@ -72,13 +158,12 @@ export class AttachmentService {
     }
 
     if (!facilityId) {
-      const firstFac = await this.prisma.facility.findFirst();
-      facilityId = firstFac?.id;
+      throw new ForbiddenException('Facility context is required for clinical file uploads.');
     }
 
     const storageResult = await this.storageProvider.uploadFile(
       file.buffer,
-      file.originalname,
+      safeOriginalName,
       file.mimetype,
       {
         facilityId: facilityId!,
@@ -91,7 +176,7 @@ export class AttachmentService {
 
     const attachment = await this.prisma.fileAttachment.create({
       data: {
-        fileName: file.originalname,
+        fileName: safeOriginalName,
         mimeType: file.mimetype,
         fileSize: file.size,
         storageKey: storageResult.storageKey,

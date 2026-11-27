@@ -41,11 +41,15 @@ interface FacilityBedCard {
   id: string;
   facilityId?: string;
   name: string;
-  address?: string;
-  phone?: string;
+  address?: string | null;
+  phone?: string | null;
   totalBeds: number;
   availableBeds: number;
   occupiedBeds: number;
+  reservedBeds?: number;
+  cleaningBeds?: number;
+  inventoryRegistered?: boolean;
+  availabilityStatus?: string;
   icuBeds?: number;
   icuAvailable: number;
   generalBeds?: number;
@@ -65,8 +69,12 @@ interface LiveBedData {
   totalBeds: number;
   occupiedBeds: number;
   availableBeds: number;
+  reservedBeds?: number;
+  cleaningBeds?: number;
+  inventoryRegistered?: boolean;
+  availabilityStatus?: string;
   occupancyRate: number;
-  status: 'AVAILABLE' | 'LIMITED' | 'FULL';
+  status: 'AVAILABLE' | 'LIMITED' | 'FULL' | 'UNREGISTERED';
   indicator: 'green' | 'yellow' | 'red';
   lastUpdated: string;
   icu: { total: number; available: number; occupied: number };
@@ -76,68 +84,9 @@ interface LiveBedData {
   facilities?: FacilityBedCard[];
 }
 
-const CANONICAL_NETWORK_FACILITIES: FacilityBedCard[] = [
-  {
-    id: 'HOSPITAL_A',
-    facilityId: 'HOSPITAL_A',
-    name: 'MediNexa Central Super Specialty Hospital (Delhi)',
-    address: 'Sarita Vihar, Delhi Mathura Road, New Delhi',
-    phone: '+91 11 2659 8000',
-    totalBeds: 100,
-    availableBeds: 28,
-    occupiedBeds: 72,
-    icuBeds: 18,
-    icuAvailable: 5,
-    generalBeds: 62,
-    generalAvailable: 18,
-    emergencyBeds: 20,
-    emergencyAvailable: 5,
-    status: 'AVAILABLE',
-    indicator: 'green',
-    lastUpdated: new Date().toISOString(),
-  },
-  {
-    id: 'HOSPITAL_B',
-    facilityId: 'HOSPITAL_B',
-    name: 'MediNexa City Hospital & Trauma Centre (Mumbai)',
-    address: 'Mulund Goregaon Link Road, Bhandup West, Mumbai',
-    phone: '+91 22 2410 7000',
-    totalBeds: 80,
-    availableBeds: 22,
-    occupiedBeds: 58,
-    icuBeds: 12,
-    icuAvailable: 4,
-    generalBeds: 52,
-    generalAvailable: 15,
-    emergencyBeds: 16,
-    emergencyAvailable: 3,
-    status: 'AVAILABLE',
-    indicator: 'green',
-    lastUpdated: new Date().toISOString(),
-  },
-  {
-    id: 'FAC_NOIDA_01',
-    facilityId: 'FAC_NOIDA_01',
-    name: 'MediNexa Multi-Speciality Hospital (Greater Noida)',
-    address: 'Plot 4, Knowledge Park II, Greater Noida',
-    phone: '+91 120 456 7890',
-    totalBeds: 70,
-    availableBeds: 22,
-    occupiedBeds: 48,
-    icuBeds: 10,
-    icuAvailable: 3,
-    generalBeds: 46,
-    generalAvailable: 15,
-    emergencyBeds: 14,
-    emergencyAvailable: 4,
-    status: 'AVAILABLE',
-    indicator: 'green',
-    lastUpdated: new Date().toISOString(),
-  },
-];
-
 export default function LiveBedAvailabilityPage() {
   const [data, setData] = useState<LiveBedData | null>(null);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [selectedHospitalId, setSelectedHospitalId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -149,13 +98,12 @@ export default function LiveBedAvailabilityPage() {
   const apiUrl = getApiBaseUrl();
 
   const facilitiesList = useMemo(() => {
-    return data?.facilities && data.facilities.length > 0
-      ? data.facilities
-      : CANONICAL_NETWORK_FACILITIES;
+    return Array.isArray(data?.facilities) ? data.facilities : [];
   }, [data?.facilities]);
 
   const fetchLiveBeds = useCallback(async (isManual = false) => {
     if (isManual) setRefreshing(true);
+    setFetchError(null);
     try {
       const token =
         typeof window !== 'undefined'
@@ -169,9 +117,12 @@ export default function LiveBedAvailabilityPage() {
       if (res.ok) {
         const json: LiveBedData = await res.json();
         setData(json);
+      } else {
+        setFetchError('Live bed data unavailable');
       }
     } catch (err) {
       console.warn('Failed to fetch live bed metrics:', err);
+      setFetchError('Live bed data unavailable');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -419,10 +370,37 @@ export default function LiveBedAvailabilityPage() {
             className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-md shadow-teal-600/20 transition active:scale-95 cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            <span>{refreshing ? 'Syncing...' : 'Refresh'}</span>
+            <span>Refresh</span>
           </button>
         </div>
       </div>
+
+      {fetchError && !data && (
+        <div className="p-5 rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+            <div>
+              <p className="text-sm font-bold text-amber-900 dark:text-amber-200">Live bed data unavailable</p>
+              <p className="text-xs text-amber-700 dark:text-amber-300">Unable to verify real-time hospital bed inventory from the backend. Not substituting zero.</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => fetchLiveBeds(true)}
+            className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {!fetchError && !loading && facilitiesList.length === 0 && (
+        <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-center space-y-2">
+          <Bed className="w-8 h-8 text-slate-400 mx-auto" />
+          <p className="text-sm font-bold text-slate-900 dark:text-slate-100">Bed inventory not registered</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">No hospitals have registered physical ward and bed records yet.</p>
+        </div>
+      )}
 
       {/* Patient Strict Read-Only Notice */}
       <div className="p-3.5 rounded-2xl bg-teal-50/80 dark:bg-teal-950/30 border border-teal-200/80 dark:border-teal-800/60 flex items-center justify-between gap-3 text-xs text-teal-900 dark:text-teal-200">

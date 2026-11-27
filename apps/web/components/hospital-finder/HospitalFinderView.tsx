@@ -80,6 +80,7 @@ export function HospitalFinderView({ isPublic = false }: HospitalFinderViewProps
   const [radiusKm, setRadiusKm] = useState<number>(20);
   const [selectedBedType, setSelectedBedType] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState<string>('');
   const [sourceFilter, setSourceFilter] = useState<'ALL' | 'NETWORK' | 'EXTERNAL'>('ALL');
   const [hospitals, setHospitals] = useState<ExtendedHospitalDto[]>([]);
   const [selectedHospital, setSelectedHospital] = useState<ExtendedHospitalDto | null>(null);
@@ -99,6 +100,11 @@ export function HospitalFinderView({ isPublic = false }: HospitalFinderViewProps
 
   const apiUrl = getApiBaseUrl();
 
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearchQuery(searchQuery.trim()), 300);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
   const fetchNearbyHospitals = useCallback(async () => {
     setLoading(true);
     setProviderNotice(null);
@@ -109,7 +115,7 @@ export function HospitalFinderView({ isPublic = false }: HospitalFinderViewProps
         radiusKm: radiusKm.toString(),
       });
       if (selectedBedType) params.append('bedType', selectedBedType);
-      if (searchQuery) params.append('search', searchQuery);
+      if (debouncedSearchQuery) params.append('search', debouncedSearchQuery);
 
       const endpoint = `${apiUrl}/locations/hospitals/nearby?${params.toString()}`;
       const res = await fetch(endpoint);
@@ -121,9 +127,11 @@ export function HospitalFinderView({ isPublic = false }: HospitalFinderViewProps
         if (data.providerError) {
           setProviderNotice(data.providerError.message || 'External LocationIQ provider notice.');
         }
-        if (data.hospitals.length > 0 && !selectedHospital) {
-          setSelectedHospital(data.hospitals[0]);
-        }
+        setSelectedHospital((prev) => {
+          if (data.hospitals.length === 0) return null;
+          if (prev && data.hospitals.some((h: ExtendedHospitalDto) => h.id === prev.id)) return prev;
+          return data.hospitals[0];
+        });
       } else {
         // Fallback to existing public endpoint if /locations/hospitals/nearby unavailable
         const fallbackParams = new URLSearchParams({
@@ -132,7 +140,7 @@ export function HospitalFinderView({ isPublic = false }: HospitalFinderViewProps
           radiusKm: radiusKm.toString(),
         });
         if (selectedBedType) fallbackParams.append('bedType', selectedBedType);
-        if (searchQuery) fallbackParams.append('search', searchQuery);
+        if (debouncedSearchQuery) fallbackParams.append('search', debouncedSearchQuery);
         const fallbackEndpoint = isPublic
           ? `${apiUrl}/public/nearby-hospitals?${fallbackParams.toString()}`
           : `${apiUrl}/facilities/nearby?${fallbackParams.toString()}`;
@@ -148,7 +156,7 @@ export function HospitalFinderView({ isPublic = false }: HospitalFinderViewProps
     } finally {
       setLoading(false);
     }
-  }, [apiUrl, userLat, userLon, radiusKm, selectedBedType, searchQuery, isPublic]);
+  }, [apiUrl, userLat, userLon, radiusKm, selectedBedType, debouncedSearchQuery, isPublic]);
 
   useEffect(() => {
     fetchNearbyHospitals();
