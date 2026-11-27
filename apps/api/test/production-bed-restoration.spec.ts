@@ -13,6 +13,7 @@ import { AdmissionService } from '../dist/admission/admission.service.js';
 import { SuperAdminService } from '../dist/super-admin/super-admin.service.js';
 import { PublicService } from '../dist/public/public.service.js';
 import { LocationIqService } from '../dist/location/locationiq.service.js';
+import { HospitalTenantGuard } from '../dist/common/guards/hospital-tenant.guard.js';
 import { AdmissionStatus, AssignmentStatus, BedStatus, BedType, RoleCode, RoomStatus, RoomType, WardStatus, WardType } from '@medinexa/types';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -423,8 +424,12 @@ describe('MediNexa Production Live Bed Restoration & Hospital Onboarding Tests (
     assert.strictEqual(dashboardSrc.includes('useState<LiveBedData | null>(null)'), true);
     assert.strictEqual(dashboardSrc.includes('?? 250'), false);
 
-    // Live Beds page must use fetchWithTimeout and never fabricate 20/60 unit totals
-    assert.strictEqual(liveBedsSrc.includes('fetchWithTimeout('), true);
+    // Both pages use the shared fetchLiveBedAvailability loader backed by fetchWithTimeout and never fabricate 20/60 unit totals
+    const bedAvailHelperSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'lib', 'bed-availability.ts'), 'utf8');
+    assert.strictEqual(dashboardSrc.includes('fetchLiveBedAvailability('), true);
+    assert.strictEqual(liveBedsSrc.includes('fetchLiveBedAvailability('), true);
+    assert.strictEqual(bedAvailHelperSrc.includes('fetchWithTimeout('), true);
+    assert.strictEqual(bedAvailHelperSrc.includes('demo_session_signature'), true);
     assert.strictEqual(liveBedsSrc.includes('selectedHospital.icuBeds || 20'), false);
 
     // Hospital Admin beds page must not fall back to fake DEMO_BEDS or fac-kp2-01
@@ -434,6 +439,53 @@ describe('MediNexa Production Live Bed Restoration & Hospital Onboarding Tests (
     // Public doctor directory must distinguish error vs empty vs filtered
     assert.strictEqual(doctorsSrc.includes('Doctor directory temporarily unavailable'), true);
     assert.strictEqual(doctorsSrc.includes('No eligible doctors registered yet'), true);
+  });
+
+  it('Post-Deployment Regression: HospitalTenantGuard allows public GET /bed-availability/live with stale/demo tokens while keeping protected mutations fail-closed', () => {
+    const guard = new HospitalTenantGuard();
+    const makeCtx = (req: any, guards: any[] = []): any => ({
+      switchToHttp: () => ({ getRequest: () => req }),
+      getHandler: () => {
+        const fn = () => {};
+        Reflect.defineMetadata('__guards__', guards, fn);
+        return fn;
+      },
+      getClass: () => {
+        class Dummy {}
+        return Dummy;
+      },
+    });
+
+    // Public read GET /api/v1/bed-availability/live with demo or expired Bearer token MUST succeed
+    assert.strictEqual(
+      guard.canActivate(
+        makeCtx({
+          method: 'GET',
+          originalUrl: '/api/v1/bed-availability/live',
+          headers: { authorization: 'Bearer demo_patient_token_123' },
+          query: {},
+        }),
+      ),
+      true,
+    );
+
+    // Mutating PATCH /api/v1/bed-availability/FAC_A with invalid token and JwtAuthGuard MUST still fail closed
+    assert.throws(
+      () =>
+        guard.canActivate(
+          makeCtx(
+            {
+              method: 'PATCH',
+              originalUrl: '/api/v1/bed-availability/FAC_A',
+              headers: { authorization: 'Bearer invalid.jwt.token' },
+              params: { facilityId: 'FAC_A' },
+              query: {},
+            },
+            [{ name: 'JwtAuthGuard' }],
+          ),
+        ),
+      /Invalid or expired authentication token/i,
+    );
   });
 
   it('Tests 3, 4, 6, 7, 8, 9, 10 & 14: End-to-End Hospital Onboarding -> Ward/Bed Registration -> Admission/Discharge -> Zero Availability -> Tenant Isolation', async () => {

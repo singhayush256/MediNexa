@@ -47,23 +47,12 @@ import {
   clearStoredDosesForDate,
   getFriendlyLocalDate,
 } from '@/lib/medication-sync';
+import {
+  LiveBedData,
+  isUnregisteredBedInventory,
+  fetchLiveBedAvailability,
+} from '@/lib/bed-availability';
 import { io, Socket } from 'socket.io-client';
-
-interface LiveBedData {
-  hospitalName: string;
-  facilityId?: string;
-  totalBeds: number;
-  occupiedBeds: number;
-  availableBeds: number;
-  reservedBeds?: number;
-  cleaningBeds?: number;
-  inventoryRegistered?: boolean;
-  availabilityStatus?: string;
-  occupancyRate: number;
-  status: 'AVAILABLE' | 'LIMITED' | 'FULL' | 'UNREGISTERED';
-  indicator: 'green' | 'yellow' | 'red';
-  lastUpdated: string;
-}
 
 interface MedicineDose {
   id: string;
@@ -309,33 +298,9 @@ export default function PatientPortalDashboard() {
   const fetchLiveBedStats = useCallback(async (isManual = false) => {
     if (isManual) setBedRefreshing(true);
     try {
-      const token =
-        typeof window !== 'undefined'
-          ? localStorage.getItem('medinexa_token') ||
-            localStorage.getItem('token') ||
-            (typeof document !== 'undefined' ? document.cookie.match(/medinexa_token=([^;]+)/)?.[1] : null)
-          : null;
-
-      const res = await fetchWithTimeout(
-        `${apiUrl}/bed-availability/live`,
-        {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        },
-        45000,
-      );
-      if (res.ok) {
-        const json = await res.json();
-        if (!json || typeof json.totalBeds !== 'number') {
-          setBedData(null);
-          setBedError('Live bed data unavailable');
-        } else {
-          setBedData(json);
-          setBedError(null);
-        }
-      } else {
-        setBedData(null);
-        setBedError('Live bed data unavailable');
-      }
+      const json = await fetchLiveBedAvailability(apiUrl);
+      setBedData(json);
+      setBedError(null);
     } catch (err) {
       console.warn('Failed to load live bed stats:', err);
       setBedData(null);
@@ -759,9 +724,7 @@ export default function PatientPortalDashboard() {
 
               {bedData &&
                 !bedError &&
-                bedData.inventoryRegistered !== false &&
-                bedData.status !== 'UNREGISTERED' &&
-                bedData.availabilityStatus !== 'BED_INVENTORY_NOT_REGISTERED' &&
+                !isUnregisteredBedInventory(bedData) &&
                 getBedStatusBadge(bedData.indicator)}
 
               <Link
@@ -798,9 +761,7 @@ export default function PatientPortalDashboard() {
                 {bedRefreshing ? 'Retrying...' : 'Retry'}
               </button>
             </div>
-          ) : bedData.inventoryRegistered === false ||
-            bedData.status === 'UNREGISTERED' ||
-            bedData.availabilityStatus === 'BED_INVENTORY_NOT_REGISTERED' ? (
+          ) : isUnregisteredBedInventory(bedData) ? (
             <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/80 flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="flex items-start gap-3.5">
                 <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 border border-amber-200 dark:border-amber-800/60">

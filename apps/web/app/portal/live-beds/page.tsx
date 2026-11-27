@@ -25,63 +25,14 @@ import {
 } from 'lucide-react';
 import { Button, Card, CardContent, CardHeader, CardTitle, StatCard } from '@/components/ui';
 import { io, Socket } from 'socket.io-client';
-import { getApiBaseUrl, fetchWithTimeout } from '@/lib/api-config';
-
-interface DepartmentStatus {
-  name: string;
-  total: number;
-  available: number;
-  occupied: number;
-  status: 'AVAILABLE' | 'LIMITED' | 'FULL';
-  indicator: 'green' | 'yellow' | 'red';
-}
-
-interface FacilityBedCard {
-  id: string;
-  facilityId?: string;
-  name: string;
-  address?: string | null;
-  phone?: string | null;
-  totalBeds: number;
-  availableBeds: number;
-  occupiedBeds: number;
-  reservedBeds?: number;
-  cleaningBeds?: number;
-  inventoryRegistered?: boolean;
-  availabilityStatus?: string;
-  icuBeds?: number;
-  icuAvailable: number;
-  generalBeds?: number;
-  generalAvailable: number;
-  emergencyBeds?: number;
-  emergencyAvailable: number;
-  status: string;
-  indicator: 'green' | 'yellow' | 'red';
-  lastUpdated: string;
-}
-
-interface LiveBedData {
-  hospitalName: string;
-  facilityId?: string;
-  address?: string;
-  phone?: string;
-  totalBeds: number;
-  occupiedBeds: number;
-  availableBeds: number;
-  reservedBeds?: number;
-  cleaningBeds?: number;
-  inventoryRegistered?: boolean;
-  availabilityStatus?: string;
-  occupancyRate: number;
-  status: 'AVAILABLE' | 'LIMITED' | 'FULL' | 'UNREGISTERED';
-  indicator: 'green' | 'yellow' | 'red';
-  lastUpdated: string;
-  icu: { total: number; available: number; occupied: number };
-  general: { total: number; available: number; occupied: number };
-  emergency: { total: number; available: number; occupied: number };
-  departments: DepartmentStatus[];
-  facilities?: FacilityBedCard[];
-}
+import { getApiBaseUrl } from '@/lib/api-config';
+import {
+  LiveBedData,
+  FacilityBedCard,
+  DepartmentStatus,
+  isUnregisteredBedInventory,
+  fetchLiveBedAvailability,
+} from '@/lib/bed-availability';
 
 export default function LiveBedAvailabilityPage() {
   const [data, setData] = useState<LiveBedData | null>(null);
@@ -100,42 +51,14 @@ export default function LiveBedAvailabilityPage() {
     return Array.isArray(data?.facilities) ? data.facilities : [];
   }, [data?.facilities]);
 
-  const isUnregistered =
-    !fetchError &&
-    data !== null &&
-    (data.inventoryRegistered === false ||
-      data.status === 'UNREGISTERED' ||
-      data.availabilityStatus === 'BED_INVENTORY_NOT_REGISTERED');
+  const isUnregistered = !fetchError && isUnregisteredBedInventory(data);
 
   const fetchLiveBeds = useCallback(async (isManual = false) => {
     if (isManual) setRefreshing(true);
     setFetchError(null);
     try {
-      const token =
-        typeof window !== 'undefined'
-          ? localStorage.getItem('medinexa_token') || localStorage.getItem('token')
-          : null;
-
-      const res = await fetchWithTimeout(
-        `${apiUrl}/bed-availability/live`,
-        {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        },
-        45000,
-      );
-
-      if (res.ok) {
-        const json: LiveBedData = await res.json();
-        if (!json || typeof json.totalBeds !== 'number') {
-          setData(null);
-          setFetchError('Live bed data unavailable');
-        } else {
-          setData(json);
-        }
-      } else {
-        setData(null);
-        setFetchError('Live bed data unavailable');
-      }
+      const json = await fetchLiveBedAvailability(apiUrl);
+      setData(json);
     } catch (err) {
       console.warn('Failed to fetch live bed metrics:', err);
       setData(null);
@@ -754,10 +677,10 @@ export default function LiveBedAvailabilityPage() {
                 </div>
                 <div className="flex items-baseline gap-3">
                   <span className="text-3xl sm:text-4xl font-black text-purple-600 dark:text-purple-400">
-                    {data?.icu.available ?? 0}
+                    {data?.icu?.available ?? 0}
                   </span>
                   <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                    of {data?.icu.total ?? 0} ICU units
+                    of {data?.icu?.total ?? 0} ICU units
                   </span>
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between pt-1 border-t border-purple-100 dark:border-purple-900/40">
@@ -782,10 +705,10 @@ export default function LiveBedAvailabilityPage() {
                 </div>
                 <div className="flex items-baseline gap-3">
                   <span className="text-3xl sm:text-4xl font-black text-rose-600 dark:text-rose-400">
-                    {data?.emergency.available ?? 0}
+                    {data?.emergency?.available ?? 0}
                   </span>
                   <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                    of {data?.emergency.total ?? 0} Trauma units
+                    of {data?.emergency?.total ?? 0} Trauma units
                   </span>
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between pt-1 border-t border-rose-100 dark:border-rose-900/40">

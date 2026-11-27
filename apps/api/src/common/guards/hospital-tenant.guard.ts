@@ -76,17 +76,31 @@ export class HospitalTenantGuard implements CanActivate {
 
   canActivate(context: ExecutionContext): boolean {
     const req = context.switchToHttp().getRequest();
+    const method = (req.method || 'GET').toUpperCase();
+    const isReadMethod = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
+    const classGuards: any[] = Reflect.getMetadata('__guards__', context.getClass()) || [];
+    const handlerGuards: any[] = Reflect.getMetadata('__guards__', context.getHandler()) || [];
+    const allGuards = [...classGuards, ...handlerGuards];
+    const requiresJwtAuth = allGuards.some(
+      (g) => g?.name === 'JwtAuthGuard' || g?.constructor?.name === 'JwtAuthGuard',
+    );
+    const hasOptionalJwt = allGuards.some(
+      (g) => g?.name === 'OptionalJwtAuthGuard' || g?.constructor?.name === 'OptionalJwtAuthGuard',
+    );
+
+    // Explicit public read endpoints without JwtAuthGuard (e.g. GET /bed-availability/live, /health, /public/*)
+    // must never reject callers with 401/403 due to stale/expired/demo optional Authorization headers.
+    if (this.isExplicitPublicRoute(context, req) && isReadMethod && !requiresJwtAuth) {
+      return true;
+    }
+
     const user = this.resolveAuthenticatedUser(req);
 
     // If no authenticated user, allow ONLY explicitly public routes or OptionalJwtAuthGuard routes
     if (!user) {
-      if (this.isExplicitPublicRoute(context, req)) {
+      if (this.isExplicitPublicRoute(context, req) && !requiresJwtAuth) {
         return true;
       }
-      const classGuards: any[] = Reflect.getMetadata('__guards__', context.getClass()) || [];
-      const handlerGuards: any[] = Reflect.getMetadata('__guards__', context.getHandler()) || [];
-      const allGuards = [...classGuards, ...handlerGuards];
-      const hasOptionalJwt = allGuards.some((g) => g?.name === 'OptionalJwtAuthGuard');
       if (hasOptionalJwt) {
         return true;
       }
