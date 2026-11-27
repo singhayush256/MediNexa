@@ -449,6 +449,21 @@ export class BedService {
         );
       }
 
+      if (currentBed.status === BedStatus.RESERVED) {
+        const activeReservation = await tx.bedReservation.findFirst({
+          where: {
+            bedId,
+            status: ReservationStatus.ACTIVE,
+            expiresAt: { gt: new Date() },
+          },
+        });
+        if (activeReservation && activeReservation.patientId !== dto.patientId) {
+          throw new ConflictException(
+            `Bed '${bed.bedNumber}' is currently RESERVED for another patient.`,
+          );
+        }
+      }
+
       const prevStatus = currentBed.status;
 
       // 1. Atomic update
@@ -1634,6 +1649,9 @@ export class BedService {
         totalBeds,
         occupiedBeds,
         availableBeds,
+        reservedBeds,
+        cleaningBeds,
+        maintenanceBeds,
         icuTotal,
         icuAvail,
         genTotal,
@@ -1646,6 +1664,9 @@ export class BedService {
         this.prisma.bed.count({ where: { facilityId, isActive: true } }),
         this.prisma.bed.count({ where: { facilityId, isActive: true, status: BedStatus.OCCUPIED } }),
         this.prisma.bed.count({ where: { facilityId, isActive: true, status: BedStatus.AVAILABLE } }),
+        this.prisma.bed.count({ where: { facilityId, isActive: true, status: BedStatus.RESERVED } }),
+        this.prisma.bed.count({ where: { facilityId, isActive: true, status: BedStatus.CLEANING } }),
+        this.prisma.bed.count({ where: { facilityId, isActive: true, status: BedStatus.MAINTENANCE } }),
         this.prisma.bed.count({ where: { facilityId, isActive: true, bedType: BedType.ICU } }),
         this.prisma.bed.count({ where: { facilityId, isActive: true, bedType: BedType.ICU, status: BedStatus.AVAILABLE } }),
         this.prisma.bed.count({ where: { facilityId, isActive: true, bedType: BedType.GENERAL } }),
@@ -1658,41 +1679,21 @@ export class BedService {
 
       const hospitalName = facility?.name || existingStatus?.hospitalName || 'Hospital Facility';
 
-      let finalTotal = totalBeds;
-      let finalAvailable = Math.max(0, Math.min(totalBeds, availableBeds));
-      let finalOccupied = Math.max(0, totalBeds - finalAvailable);
-      let finalIcuTotal = icuTotal;
-      let finalIcuAvail = Math.max(0, Math.min(icuTotal, icuAvail));
-      let finalGenTotal = genTotal;
-      let finalGenAvail = Math.max(0, Math.min(genTotal, genAvail));
-      let finalEmgTotal = emgTotal;
-      let finalEmgAvail = Math.max(0, Math.min(emgTotal, emgAvail));
+      const finalTotal = totalBeds;
+      const finalAvailable = Math.max(0, Math.min(totalBeds, availableBeds));
+      const finalOccupied = Math.max(0, Math.min(totalBeds, occupiedBeds));
+      const finalIcuTotal = icuTotal;
+      const finalIcuAvail = Math.max(0, Math.min(icuTotal, icuAvail));
+      const finalGenTotal = genTotal;
+      const finalGenAvail = Math.max(0, Math.min(genTotal, genAvail));
+      const finalEmgTotal = emgTotal;
+      const finalEmgAvail = Math.max(0, Math.min(emgTotal, emgAvail));
 
-      if (totalBeds === 0 && existingStatus) {
-        finalTotal = existingStatus.totalBeds;
-        finalAvailable = Math.max(0, Math.min(finalTotal, existingStatus.availableBeds));
-        finalOccupied = Math.max(0, finalTotal - finalAvailable);
-        finalIcuTotal = existingStatus.icuBeds;
-        finalIcuAvail = Math.max(0, Math.min(finalIcuTotal, existingStatus.icuAvailable));
-        finalGenTotal = existingStatus.generalBeds;
-        finalGenAvail = Math.max(0, Math.min(finalGenTotal, existingStatus.generalAvailable));
-        finalEmgTotal = existingStatus.emergencyBeds;
-        finalEmgAvail = Math.max(0, Math.min(finalEmgTotal, existingStatus.emergencyAvailable));
-      } else if (totalBeds === 0 && !existingStatus) {
-        finalTotal = 100;
-        finalOccupied = 70;
-        finalAvailable = 30;
-        finalIcuTotal = 20;
-        finalIcuAvail = 5;
-        finalGenTotal = 60;
-        finalGenAvail = 20;
-        finalEmgTotal = 20;
-        finalEmgAvail = 5;
-      }
-
-      let status = 'AVAILABLE';
-      if (finalAvailable === 0) status = 'FULL';
+      let status = 'UNREGISTERED';
+      if (finalTotal === 0) status = 'UNREGISTERED';
+      else if (finalAvailable === 0) status = 'FULL';
       else if (finalAvailable <= 20) status = 'LIMITED';
+      else status = 'AVAILABLE';
 
       const updated = await this.prisma.hospitalBedStatus.upsert({
         where: { facilityId },
@@ -1733,6 +1734,10 @@ export class BedService {
         totalBeds: updated.totalBeds,
         occupiedBeds: updated.occupiedBeds,
         availableBeds: updated.availableBeds,
+        reservedBeds,
+        cleaningBeds,
+        maintenanceBeds,
+        inventoryRegistered: updated.totalBeds > 0,
         icuAvailable: updated.icuAvailable,
         generalAvailable: updated.generalAvailable,
         emergencyAvailable: updated.emergencyAvailable,

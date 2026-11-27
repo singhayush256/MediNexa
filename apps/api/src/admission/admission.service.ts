@@ -165,30 +165,34 @@ export class AdmissionService {
       return newAdm;
     });
 
-    // 7. Assign bed if specified or auto-allocated
+    // 7. Assign bed if specified or auto-allocated (never fabricate counts when no bed is assigned)
     let assignedBedInfo: any = null;
     if (assignedBedId) {
-      const assignment = await this.bedService.assignBed(
-        assignedBedId,
-        {
-          patientId: dto.patientId,
-          reason: `Admitted under ${admissionNumber}`,
-        },
-        requestingUser,
-      );
+      try {
+        const assignment = await this.bedService.assignBed(
+          assignedBedId,
+          {
+            patientId: dto.patientId,
+            reason: `Admitted under ${admissionNumber}`,
+          },
+          requestingUser,
+        );
 
-      await this.prisma.bedAssignment.update({
-        where: { id: assignment.id },
-        data: { admissionId: admission.id },
-      });
+        await this.prisma.bedAssignment.update({
+          where: { id: assignment.id },
+          data: { admissionId: admission.id },
+        });
 
-      assignedBedInfo = await this.prisma.bed.findUnique({
-        where: { id: assignedBedId },
-        include: { ward: true, room: true },
-      });
-    } else if (initialStatus === AdmissionStatus.ADMITTED) {
-      // Auto-decrement available beds and increment occupied beds for facility
-      await this.bedService.adjustFacilityBedCounts(dto.facilityId, -1, 1);
+        assignedBedInfo = await this.prisma.bed.findUnique({
+          where: { id: assignedBedId },
+          include: { ward: true, room: true },
+        });
+      } catch (err) {
+        // Compensate if bed assignment failed so partial admission without its requested bed does not remain
+        await this.prisma.admissionStatusHistory.deleteMany({ where: { admissionId: admission.id } }).catch(() => {});
+        await this.prisma.admission.delete({ where: { id: admission.id } }).catch(() => {});
+        throw err;
+      }
     }
 
     // 8. AUDIT LOGGING & REAL-TIME BROADCAST
@@ -430,16 +434,33 @@ export class AdmissionService {
       );
     }
 
-    // 1. Update Admission status to DISCHARGED
+    // 1. Atomically transition Admission status to DISCHARGED (prevents duplicate concurrent discharge)
     const dischargedAdmission = await this.prisma.$transaction(async (tx) => {
-      const updated = await tx.admission.update({
-        where: { id },
+      const guardResult = await tx.admission.updateMany({
+        where: {
+          id,
+          status: {
+            in: [
+              AdmissionStatus.ADMITTED,
+              AdmissionStatus.TRANSFERRED,
+              AdmissionStatus.DISCHARGE_PENDING,
+            ],
+          },
+        },
         data: {
           status: AdmissionStatus.DISCHARGED,
           dischargedAt: new Date(),
           dischargeReason: dto.dischargeReason,
         },
       });
+
+      if (guardResult.count === 0) {
+        throw new ConflictException(
+          `Admission '${adm.admissionNumber}' has already been discharged or cannot be discharged in its current state.`,
+        );
+      }
+
+      const updated = await tx.admission.findUnique({ where: { id } });
 
       await tx.admissionStatusHistory.create({
         data: {
@@ -451,22 +472,21 @@ export class AdmissionService {
         },
       });
 
-      return updated;
+      return updated!;
     });
 
-    // 2. Release active bed if present via BedService
+    // 2. Release active bed into CLEANING (unless explicit skipCleaning/AVAILABLE confirmation)
     if (adm.currentAssignment) {
+      const targetBedStatus =
+        (dto as any).targetStatus === BedStatus.AVAILABLE ? BedStatus.AVAILABLE : BedStatus.CLEANING;
       await this.bedService.releaseBed(
         adm.currentAssignment.bedId,
         {
           reason: `Patient discharged: ${dto.dischargeReason}`,
-          targetStatus: BedStatus.AVAILABLE,
+          targetStatus: targetBedStatus,
         },
         requestingUser,
       );
-    } else {
-      // Auto-increment available beds and decrement occupied beds for facility
-      await this.bedService.adjustFacilityBedCounts(adm.facilityId, 1, -1);
     }
 
     // 3. AUDIT LOGGING & REAL-TIME BROADCAST

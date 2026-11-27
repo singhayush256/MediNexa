@@ -283,51 +283,64 @@ export class DischargeService {
 
     const now = new Date();
 
-    // 1. Update Admission status to DISCHARGED
-    const updatedAdmission = await this.prisma.admission.update({
-      where: { id: admissionId },
-      data: {
-        status: AdmissionStatus.DISCHARGED,
-        dischargedAt: now,
-        dischargeReason: 'Routine clinical discharge following multi-department clearance',
-      },
+    // Execute admission discharge, summary update, bed assignment release, and CLEANING transition atomically
+    const updatedAdmission = await this.prisma.$transaction(async (tx) => {
+      const guard = await tx.admission.updateMany({
+        where: {
+          id: admissionId,
+          status: { not: AdmissionStatus.DISCHARGED },
+        },
+        data: {
+          status: AdmissionStatus.DISCHARGED,
+          dischargedAt: now,
+          dischargeReason: 'Routine clinical discharge following multi-department clearance',
+        },
+      });
+
+      if (guard.count === 0) {
+        throw new BadRequestException(`Admission '${admission.admissionNumber}' is already discharged.`);
+      }
+
+      const updated = await tx.admission.findUnique({ where: { id: admissionId } });
+
+      await tx.dischargeSummary.updateMany({
+        where: { admissionId },
+        data: {
+          status: DischargeStatus.DISCHARGED,
+          dischargeDate: now,
+        },
+      });
+
+      for (const assignment of admission.bedAssignments) {
+        await tx.bedAssignment.update({
+          where: { id: assignment.id },
+          data: {
+            status: AssignmentStatus.RELEASED,
+            releasedAt: now,
+          },
+        });
+
+        await tx.bed.update({
+          where: { id: assignment.bedId },
+          data: { status: BedStatus.CLEANING },
+        });
+
+        await tx.bedStatusHistory.create({
+          data: {
+            bedId: assignment.bedId,
+            previousStatus: BedStatus.OCCUPIED as any,
+            newStatus: BedStatus.CLEANING as any,
+            changedBy: user.id || null,
+            patientId: admission.patientId,
+            reason: `Patient discharged from Admission #${admission.admissionNumber}. Assigned to Housekeeping for sanitization.`,
+          },
+        });
+      }
+
+      return updated!;
     });
 
-    // 2. Update DischargeSummary status to DISCHARGED
-    await this.prisma.dischargeSummary.updateMany({
-      where: { admissionId },
-      data: {
-        status: DischargeStatus.DISCHARGED,
-        dischargeDate: now,
-      },
-    });
-
-    // 3. Release BedAssignment & transition Bed status to CLEANING for mandatory sanitization
     for (const assignment of admission.bedAssignments) {
-      await this.prisma.bedAssignment.update({
-        where: { id: assignment.id },
-        data: {
-          status: AssignmentStatus.RELEASED,
-          releasedAt: now,
-        },
-      });
-
-      await this.prisma.bed.update({
-        where: { id: assignment.bedId },
-        data: { status: BedStatus.CLEANING },
-      });
-
-      await this.prisma.bedStatusHistory.create({
-        data: {
-          bedId: assignment.bedId,
-          previousStatus: BedStatus.OCCUPIED as any,
-          newStatus: BedStatus.CLEANING as any,
-          changedBy: user.id || null,
-          patientId: admission.patientId,
-          reason: `Patient discharged from Admission #${admission.admissionNumber}. Assigned to Housekeeping for sanitization.`,
-        },
-      });
-
       this.bedGateway.emitBedStatusChanged({
         facilityId: admission.facilityId,
         bedId: assignment.bedId,
@@ -340,8 +353,6 @@ export class DischargeService {
 
     if (admission.bedAssignments.length > 0) {
       await this.bedService.syncFacilityBedCounts(admission.facilityId);
-    } else {
-      await this.bedService.adjustFacilityBedCounts(admission.facilityId, 1, -1);
     }
 
     this.logger.log(`[FINAL DISCHARGE COMPLETED] Admission #${admission.admissionNumber} discharged and bed released.`);
