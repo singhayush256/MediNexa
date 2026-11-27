@@ -1201,50 +1201,83 @@ export class BedService {
         });
       }
       if (status) {
-        const occupancyRate = status.totalBeds > 0
-          ? Number(((status.occupiedBeds / status.totalBeds) * 100).toFixed(1))
+        const facGroups = await this.prisma.bed
+          .groupBy({
+            by: ['status'],
+            where: { facilityId, isActive: true },
+            _count: { _all: true },
+          })
+          .catch(() => [] as Array<{ status: BedStatus; _count: { _all: number } }>);
+
+        let facTotal = status.totalBeds;
+        let facAvail = status.availableBeds;
+        let facOcc = status.occupiedBeds;
+        let facRes = 0;
+        let facClean = 0;
+        if (facGroups.length > 0) {
+          facTotal = 0;
+          facAvail = 0;
+          facOcc = 0;
+          for (const g of facGroups) {
+            const c = g._count._all || 0;
+            facTotal += c;
+            if (g.status === BedStatus.AVAILABLE) facAvail += c;
+            else if (g.status === BedStatus.OCCUPIED) facOcc += c;
+            else if (g.status === BedStatus.RESERVED) facRes += c;
+            else if (g.status === BedStatus.CLEANING) facClean += c;
+          }
+        }
+
+        const occupancyRate = facTotal > 0
+          ? Number(((facOcc / facTotal) * 100).toFixed(1))
           : 0;
 
         let indicator: 'green' | 'yellow' | 'red' = 'green';
-        if (status.availableBeds === 0) {
+        if (facTotal === 0) {
+          indicator = 'yellow';
+        } else if (facAvail === 0) {
           indicator = 'red';
-        } else if (status.availableBeds <= 20 || occupancyRate >= 80) {
+        } else if (facAvail <= 20 || occupancyRate >= 80) {
           indicator = 'yellow';
         }
 
         return {
           facilityId: status.facilityId,
           hospitalName: status.hospitalName,
-          address: status.facility?.address || 'Medical District, Central Healthcare Corridor',
-          phone: status.facility?.phone || '+1 (800) 555-0199',
-          totalBeds: status.totalBeds,
-          occupiedBeds: status.occupiedBeds,
-          availableBeds: status.availableBeds,
+          address: status.facility?.address || null,
+          phone: status.facility?.phone || null,
+          totalBeds: facTotal,
+          occupiedBeds: facOcc,
+          availableBeds: facAvail,
+          reservedBeds: facRes,
+          cleaningBeds: facClean,
+          inventoryRegistered: facTotal > 0,
+          availabilityStatus: facTotal === 0 ? 'BED_INVENTORY_NOT_REGISTERED' : 'LIVE_VERIFIED',
           occupancyRate,
-          status: indicator === 'green' ? 'AVAILABLE' : indicator === 'yellow' ? 'LIMITED' : 'FULL',
+          status: facTotal === 0 ? 'UNREGISTERED' : indicator === 'green' ? 'AVAILABLE' : indicator === 'yellow' ? 'LIMITED' : 'FULL',
           indicator,
           lastUpdated: status.lastUpdated,
           icu: {
             total: status.icuBeds,
             available: status.icuAvailable,
-            occupied: status.icuBeds - status.icuAvailable,
+            occupied: Math.max(0, status.icuBeds - status.icuAvailable),
           },
           general: {
             total: status.generalBeds,
             available: status.generalAvailable,
-            occupied: status.generalBeds - status.generalAvailable,
+            occupied: Math.max(0, status.generalBeds - status.generalAvailable),
           },
           emergency: {
             total: status.emergencyBeds,
             available: status.emergencyAvailable,
-            occupied: status.emergencyBeds - status.emergencyAvailable,
+            occupied: Math.max(0, status.emergencyBeds - status.emergencyAvailable),
           },
-          departments: [
+          departments: facTotal === 0 ? [] : [
             {
               name: 'Intensive Care Unit (ICU)',
               total: status.icuBeds,
               available: status.icuAvailable,
-              occupied: status.icuBeds - status.icuAvailable,
+              occupied: Math.max(0, status.icuBeds - status.icuAvailable),
               status: status.icuAvailable > 5 ? 'AVAILABLE' : status.icuAvailable > 0 ? 'LIMITED' : 'FULL',
               indicator: status.icuAvailable > 5 ? 'green' : status.icuAvailable > 0 ? 'yellow' : 'red',
             },
@@ -1252,7 +1285,7 @@ export class BedService {
               name: 'General Ward',
               total: status.generalBeds,
               available: status.generalAvailable,
-              occupied: status.generalBeds - status.generalAvailable,
+              occupied: Math.max(0, status.generalBeds - status.generalAvailable),
               status: status.generalAvailable > 15 ? 'AVAILABLE' : status.generalAvailable > 0 ? 'LIMITED' : 'FULL',
               indicator: status.generalAvailable > 15 ? 'green' : status.generalAvailable > 0 ? 'yellow' : 'red',
             },
@@ -1260,7 +1293,7 @@ export class BedService {
               name: 'Emergency & Trauma',
               total: status.emergencyBeds,
               available: status.emergencyAvailable,
-              occupied: status.emergencyBeds - status.emergencyAvailable,
+              occupied: Math.max(0, status.emergencyBeds - status.emergencyAvailable),
               status: status.emergencyAvailable > 5 ? 'AVAILABLE' : status.emergencyAvailable > 0 ? 'LIMITED' : 'FULL',
               indicator: status.emergencyAvailable > 5 ? 'green' : status.emergencyAvailable > 0 ? 'yellow' : 'red',
             },
@@ -1503,20 +1536,22 @@ export class BedService {
       }
 
       const bs = fac.bedStatus || {
-        totalBeds: 100,
-        occupiedBeds: 70,
-        availableBeds: 30,
-        icuBeds: 20,
-        icuAvailable: 5,
-        generalBeds: 60,
-        generalAvailable: 20,
-        emergencyBeds: 20,
-        emergencyAvailable: 5,
-        status: 'AVAILABLE',
+        totalBeds: 0,
+        occupiedBeds: 0,
+        availableBeds: 0,
+        icuBeds: 0,
+        icuAvailable: 0,
+        generalBeds: 0,
+        generalAvailable: 0,
+        emergencyBeds: 0,
+        emergencyAvailable: 0,
+        status: 'UNREGISTERED',
       };
 
       let indicator: 'green' | 'yellow' | 'red' = 'green';
-      if (bs.availableBeds === 0) {
+      if (bs.totalBeds === 0) {
+        indicator = 'yellow';
+      } else if (bs.availableBeds === 0) {
         indicator = 'red';
       } else if (bs.availableBeds <= 20) {
         indicator = 'yellow';
@@ -1526,9 +1561,9 @@ export class BedService {
         id: fac.id,
         facilityId: fac.id,
         name: fac.name,
-        address: fac.address || 'Medical District, Central Healthcare Corridor',
-        phone: fac.phone || '+1 (800) 555-0199',
-        contactNumber: fac.phone || '+1 (800) 555-0199',
+        address: fac.address || null,
+        phone: fac.phone || null,
+        contactNumber: fac.phone || null,
         distance,
         distanceText: `${distance} km`,
         latitude: targetLat,
@@ -1536,6 +1571,8 @@ export class BedService {
         totalBeds: bs.totalBeds,
         occupiedBeds: bs.occupiedBeds,
         availableBeds: bs.availableBeds,
+        inventoryRegistered: bs.totalBeds > 0,
+        availabilityStatus: bs.totalBeds > 0 ? 'LIVE_VERIFIED' : 'BED_INVENTORY_NOT_REGISTERED',
         icuBeds: bs.icuBeds,
         icuAvailable: bs.icuAvailable,
         icuBedsAvailable: bs.icuAvailable,

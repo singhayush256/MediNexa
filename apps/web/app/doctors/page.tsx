@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { MediNexaLogo } from '@/components/brand/MediNexaLogo';
+import { getApiBaseUrl, fetchWithTimeout } from '@/lib/api-config';
 
 interface PublicDoctor {
   id: string;
@@ -41,13 +42,14 @@ export default function PublicDoctorDirectoryPage() {
   const [specialties, setSpecialties] = useState<Specialty[]>([]);
   const [facilities, setFacilities] = useState<Facility[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   // Filters
   const [selectedSpecialty, setSelectedSpecialty] = useState('');
   const [selectedFacility, setSelectedFacility] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api/v1';
+  const apiUrl = getApiBaseUrl();
 
   useEffect(() => {
     fetchFilters();
@@ -60,8 +62,8 @@ export default function PublicDoctorDirectoryPage() {
   const fetchFilters = async () => {
     try {
       const [specRes, facRes] = await Promise.all([
-        fetch(`${apiUrl}/specialties`).then((r) => r.json()),
-        fetch(`${apiUrl}/facilities`).then((r) => r.json()),
+        fetchWithTimeout(`${apiUrl}/specialties`, {}, 25000).then((r) => (r.ok ? r.json() : [])),
+        fetchWithTimeout(`${apiUrl}/facilities`, {}, 25000).then((r) => (r.ok ? r.json() : [])),
       ]);
       if (Array.isArray(specRes)) setSpecialties(specRes);
       if (Array.isArray(facRes)) setFacilities(facRes);
@@ -72,17 +74,26 @@ export default function PublicDoctorDirectoryPage() {
 
   const fetchDoctors = async () => {
     setLoading(true);
+    setError(null);
     try {
       const params = new URLSearchParams();
       if (selectedSpecialty) params.set('specialtyId', selectedSpecialty);
       if (selectedFacility) params.set('facilityId', selectedFacility);
       if (searchQuery) params.set('search', searchQuery);
 
-      const res = await fetch(`${apiUrl}/public/doctors?${params.toString()}`);
+      const res = await fetchWithTimeout(`${apiUrl}/public/doctors?${params.toString()}`, {}, 45000);
+      if (!res.ok) {
+        throw new Error(`Doctor directory returned HTTP ${res.status}`);
+      }
       const data = await res.json();
-      setDoctors(Array.isArray(data) ? data : []);
+      if (!Array.isArray(data)) {
+        throw new Error('Invalid doctor directory response');
+      }
+      setDoctors(data);
     } catch (err) {
       console.error('Failed to fetch public doctor directory:', err);
+      setDoctors([]);
+      setError('Unable to load verified doctor directory from the backend.');
     } finally {
       setLoading(false);
     }
@@ -183,10 +194,44 @@ export default function PublicDoctorDirectoryPage() {
           <div className="py-20 text-center text-slate-500 font-medium animate-pulse">
             Loading public doctor directory...
           </div>
+        ) : error ? (
+          <div className="bg-amber-50 rounded-2xl border border-amber-200 p-10 text-center text-amber-900 space-y-3">
+            <p className="text-lg font-bold">Doctor directory temporarily unavailable</p>
+            <p className="text-sm text-amber-800">{error}</p>
+            <button
+              type="button"
+              onClick={fetchDoctors}
+              className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
         ) : doctors.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-600">
-            <p className="text-lg font-bold">No doctors found matching your criteria</p>
-            <p className="text-sm mt-1">Try clearing filters or searching for another medical specialty.</p>
+          <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-600 space-y-3">
+            {selectedSpecialty || selectedFacility || searchQuery ? (
+              <>
+                <p className="text-lg font-bold text-slate-900">No doctors found matching your criteria</p>
+                <p className="text-sm">Try clearing filters or searching for another medical specialty.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedSpecialty('');
+                    setSelectedFacility('');
+                    setSearchQuery('');
+                  }}
+                  className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  Clear Filters
+                </button>
+              </>
+            ) : (
+              <>
+                <p className="text-lg font-bold text-slate-900">No eligible doctors registered yet</p>
+                <p className="text-sm max-w-md mx-auto">
+                  Only verified active medical specialists belonging to approved, active MediNexa network hospitals appear in the public doctor directory.
+                </p>
+              </>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">

@@ -26,7 +26,7 @@ export interface NormalizedHospitalResult {
   sourceType: 'MEDINEXA_NETWORK' | 'EXTERNAL_HOSPITAL';
   sourceProvider: 'MEDINEXA_DATABASE' | 'LOCATIONIQ';
   availabilitySource: 'MEDINEXA_LIVE_DATABASE' | 'EXTERNAL_NOT_INTEGRATED';
-  availabilityStatus: 'LIVE_VERIFIED' | 'LIVE_BED_DATA_NOT_CONNECTED';
+  availabilityStatus: 'LIVE_VERIFIED' | 'BED_INVENTORY_NOT_REGISTERED' | 'LIVE_BED_DATA_NOT_CONNECTED';
   reservationSupported: boolean;
   lastCheckedAt: string;
   placeId?: string;
@@ -695,7 +695,7 @@ export class LocationIqService implements OnModuleInit {
           : {}),
       },
       include: {
-        beds: { select: { id: true, bedType: true, status: true } },
+        beds: { where: { isActive: true }, select: { id: true, bedType: true, status: true } },
         bedStatus: true,
       },
     });
@@ -768,7 +768,7 @@ export class LocationIqService implements OnModuleInit {
         sourceType: 'MEDINEXA_NETWORK',
         sourceProvider: 'MEDINEXA_DATABASE',
         availabilitySource: 'MEDINEXA_LIVE_DATABASE',
-        availabilityStatus: 'LIVE_VERIFIED',
+        availabilityStatus: totalBeds > 0 ? 'LIVE_VERIFIED' : 'BED_INVENTORY_NOT_REGISTERED',
         reservationSupported: true,
         lastCheckedAt: new Date().toISOString(),
         totalBeds,

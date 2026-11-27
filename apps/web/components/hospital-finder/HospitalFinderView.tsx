@@ -597,32 +597,40 @@ export function HospitalFinderView({ isPublic = false }: HospitalFinderViewProps
 
                   {/* Bed Capacity Section: Live verified for Network, honest status for External */}
                   {isNetwork ? (
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-4 pt-3 border-t border-slate-100 dark:border-slate-800">
-                      <div className="p-2.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-100/60 dark:border-emerald-900/50 text-center">
-                        <p className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 uppercase">Available</p>
-                        <p className="text-lg font-black text-emerald-700 dark:text-emerald-300">{hosp.availableBeds}</p>
-                        <p className="text-[10px] text-emerald-600/70">of {hosp.totalBeds} total</p>
+                    hosp.totalBeds === 0 || hosp.availabilityStatus === 'BED_INVENTORY_NOT_REGISTERED' ? (
+                      <div className="mt-3 p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between gap-2">
+                        <span className="font-semibold">
+                          Hospital bed inventory has not been registered yet — No wards or physical beds added.
+                        </span>
                       </div>
-                      <div className="p-2.5 rounded-2xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-100/60 dark:border-rose-900/50 text-center">
-                        <p className="text-[10px] font-bold text-rose-700 dark:text-rose-300 uppercase">ICU Beds</p>
-                        <p className="text-lg font-black text-rose-700 dark:text-rose-300">{hosp.availableIcuBeds}</p>
-                        <p className="text-[10px] text-rose-600/70">Ready</p>
+                    ) : (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-4 pt-3 border-t border-slate-100 dark:border-slate-800">
+                        <div className="p-2.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-100/60 dark:border-emerald-900/50 text-center">
+                          <p className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 uppercase">Available</p>
+                          <p className="text-lg font-black text-emerald-700 dark:text-emerald-300">{hosp.availableBeds}</p>
+                          <p className="text-[10px] text-emerald-600/70">of {hosp.totalBeds} total</p>
+                        </div>
+                        <div className="p-2.5 rounded-2xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-100/60 dark:border-rose-900/50 text-center">
+                          <p className="text-[10px] font-bold text-rose-700 dark:text-rose-300 uppercase">ICU Beds</p>
+                          <p className="text-lg font-black text-rose-700 dark:text-rose-300">{hosp.availableIcuBeds}</p>
+                          <p className="text-[10px] text-rose-600/70">Ready</p>
+                        </div>
+                        <div className="p-2.5 rounded-2xl bg-cyan-50/70 dark:bg-cyan-950/30 border border-cyan-100/60 dark:border-cyan-900/50 text-center">
+                          <p className="text-[10px] font-bold text-cyan-700 dark:text-cyan-300 uppercase">Oxygen</p>
+                          <p className="text-lg font-black text-cyan-700 dark:text-cyan-300">{hosp.availableOxygenBeds}</p>
+                          <p className="text-[10px] text-cyan-600/70">Ready</p>
+                        </div>
+                        <div className="p-2.5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-100/60 dark:border-indigo-900/50 text-center">
+                          <p className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300 uppercase">Ventilators</p>
+                          <p className="text-lg font-black text-indigo-700 dark:text-indigo-300">{hosp.availableVentilatorBeds}</p>
+                          <p className="text-[10px] text-indigo-600/70">Ready</p>
+                        </div>
                       </div>
-                      <div className="p-2.5 rounded-2xl bg-cyan-50/70 dark:bg-cyan-950/30 border border-cyan-100/60 dark:border-cyan-900/50 text-center">
-                        <p className="text-[10px] font-bold text-cyan-700 dark:text-cyan-300 uppercase">Oxygen</p>
-                        <p className="text-lg font-black text-cyan-700 dark:text-cyan-300">{hosp.availableOxygenBeds}</p>
-                        <p className="text-[10px] text-cyan-600/70">Ready</p>
-                      </div>
-                      <div className="p-2.5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-100/60 dark:border-indigo-900/50 text-center">
-                        <p className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300 uppercase">Ventilators</p>
-                        <p className="text-lg font-black text-indigo-700 dark:text-indigo-300">{hosp.availableVentilatorBeds}</p>
-                        <p className="text-[10px] text-indigo-600/70">Ready</p>
-                      </div>
-                    </div>
+                    )
                   ) : (
                     <div className="mt-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2">
                       <span className="font-semibold">
-                        LIVE BED DATA NOT CONNECTED — Contact hospital directly to verify bed availability.
+                        Live bed availability not connected — Contact hospital directly to verify bed availability.
                       </span>
                     </div>
                   )}

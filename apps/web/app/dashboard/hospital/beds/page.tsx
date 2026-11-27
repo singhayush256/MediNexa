@@ -140,126 +140,54 @@ export default function LiveBedsDashboardPage() {
     const token = getToken();
     return {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
     };
   };
 
-  const DEMO_BEDS: any[] = [
-    {
-      id: 'bed-1',
-      bedNumber: 'ICU-B01',
-      bedType: BedType.ICU,
-      status: BedStatus.OCCUPIED,
-      ward: { name: 'Cardiology Intensive Care (ICU-A)' },
-      room: { roomNumber: 'Room 201' },
-      currentAssignment: {
-        patient: { user: { firstName: 'Arjun', lastName: 'Nair' } },
-        admittedAt: new Date(Date.now() - 24 * 3600 * 1000).toISOString(),
-      },
-    },
-    {
-      id: 'bed-2',
-      bedNumber: 'ICU-B02',
-      bedType: BedType.ICU,
-      status: BedStatus.OCCUPIED,
-      ward: { name: 'Cardiology Intensive Care (ICU-A)' },
-      room: { roomNumber: 'Room 201' },
-      currentAssignment: {
-        patient: { user: { firstName: 'Sarah', lastName: 'Jenkins' } },
-        admittedAt: new Date(Date.now() - 36 * 3600 * 1000).toISOString(),
-      },
-    },
-    {
-      id: 'bed-3',
-      bedNumber: 'ICU-B03',
-      bedType: BedType.VENTILATOR,
-      status: BedStatus.AVAILABLE,
-      ward: { name: 'Cardiology Intensive Care (ICU-A)' },
-      room: { roomNumber: 'Room 202' },
-    },
-    {
-      id: 'bed-4',
-      bedNumber: 'HDU-N04',
-      bedType: 'HDU',
-      status: BedStatus.OCCUPIED,
-      ward: { name: 'Neurology High Dependency Unit' },
-      room: { roomNumber: 'Room 304' },
-      currentAssignment: {
-        patient: { user: { firstName: 'Priya', lastName: 'Sharma' } },
-        admittedAt: new Date(Date.now() - 18 * 3600 * 1000).toISOString(),
-      },
-    },
-    {
-      id: 'bed-5',
-      bedNumber: 'MED-305',
-      bedType: BedType.GENERAL,
-      status: BedStatus.OCCUPIED,
-      ward: { name: 'General Medicine Ward 3' },
-      room: { roomNumber: 'Room 305' },
-      currentAssignment: {
-        patient: { user: { firstName: 'Vikram', lastName: 'Malhotra' } },
-        admittedAt: new Date(Date.now() - 12 * 3600 * 1000).toISOString(),
-      },
-    },
-    {
-      id: 'bed-6',
-      bedNumber: 'MED-306',
-      bedType: BedType.GENERAL,
-      status: BedStatus.AVAILABLE,
-      ward: { name: 'General Medicine Ward 3' },
-      room: { roomNumber: 'Room 305' },
-    },
-    {
-      id: 'bed-7',
-      bedNumber: 'ORTHO-112',
-      bedType: BedType.PRIVATE,
-      status: BedStatus.RESERVED,
-      ward: { name: 'Orthopedics Post-Op Ward' },
-      room: { roomNumber: 'Room 112' },
-    },
-    {
-      id: 'bed-8',
-      bedNumber: 'SICU-03',
-      bedType: BedType.ICU,
-      status: BedStatus.CLEANING,
-      ward: { name: 'Surgical Intensive Care Unit' },
-      room: { roomNumber: 'Room 103' },
-    },
-  ];
+  const [bedsLoadError, setBedsLoadError] = useState<string | null>(null);
 
   const fetchBedsAndCapacity = () => {
+    const token = getToken();
+    const authHeaders: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
     const queryParams = new URLSearchParams();
     if (selectedFacility) queryParams.set('facilityId', selectedFacility);
     if (selectedWard) queryParams.set('wardId', selectedWard);
     if (selectedStatus) queryParams.set('status', selectedStatus);
     if (selectedType) queryParams.set('bedType', selectedType);
 
-    fetch(`${apiUrl}/beds?${queryParams.toString()}`)
-      .then((res) => res.json())
-      .then((bedList) => {
-        if (Array.isArray(bedList) && bedList.length > 0) {
-          setBeds(bedList);
-        } else {
-          setBeds(DEMO_BEDS);
+    setBedsLoadError(null);
+    fetch(`${apiUrl}/beds?${queryParams.toString()}`, { headers: authHeaders })
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
         }
+        return res.json();
+      })
+      .then((bedList) => {
+        setBeds(Array.isArray(bedList) ? bedList : []);
       })
       .catch(() => {
-        setBeds(DEMO_BEDS);
+        setBeds([]);
+        setBedsLoadError('Unable to load registered bed inventory from backend.');
       });
 
     if (selectedFacility) {
-      fetch(`${apiUrl}/facilities/${selectedFacility}/capacity`)
-        .then((res) => res.json())
-        .then((capData) => setCapacity(capData))
+      fetch(`${apiUrl}/facilities/${selectedFacility}/capacity`, { headers: authHeaders })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((capData) => {
+          if (capData) setCapacity(capData);
+        })
         .catch(() => {});
 
-      fetch(`${apiUrl}/beds/reports/occupancy?facilityId=${selectedFacility}&timeframe=${timeframe}`)
-        .then((res) => res.json())
-        .then((rep) => setReportData(rep))
+      fetch(`${apiUrl}/beds/reports/occupancy?facilityId=${selectedFacility}&timeframe=${timeframe}`, { headers: authHeaders })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((rep) => {
+          if (rep) setReportData(rep);
+        })
         .catch(() => {});
 
-      fetch(`${apiUrl}/rooms?facilityId=${selectedFacility}`)
-        .then((res) => res.json())
+      fetch(`${apiUrl}/rooms?facilityId=${selectedFacility}`, { headers: authHeaders })
+        .then((res) => (res.ok ? res.json() : []))
         .then((rList) => setRooms(Array.isArray(rList) ? rList : []))
         .catch(() => {});
     }
@@ -303,16 +231,14 @@ export default function LiveBedsDashboardPage() {
     }
 
     Promise.all([
-      fetch(`${apiUrl}/facilities`).then((res) => res.json()),
-      fetch(`${apiUrl}/wards`).then((res) => res.json()),
+      fetch(`${apiUrl}/facilities`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }).then((res) => (res.ok ? res.json() : [])),
+      fetch(`${apiUrl}/wards`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }).then((res) => (res.ok ? res.json() : [])),
       token
-        ? fetch(`${apiUrl}/patients`, { headers: { Authorization: `Bearer ${token}` } }).then((res) => res.json())
+        ? fetch(`${apiUrl}/patients`, { headers: { Authorization: `Bearer ${token}` } }).then((res) => (res.ok ? res.json() : []))
         : Promise.resolve([]),
     ])
       .then(([facList, wardList, patList]) => {
-        const validFacs: FacilityDto[] = Array.isArray(facList) && facList.length > 0
-          ? facList
-          : [{ id: 'fac-kp2-01', name: 'MediNexa Super Speciality Hospital (Knowledge Park II)', code: 'FAC-KP2-01' } as any];
+        const validFacs: FacilityDto[] = Array.isArray(facList) ? facList : [];
         setFacilities(validFacs);
         setWards(Array.isArray(wardList) ? wardList : []);
         setPatients(Array.isArray(patList) ? patList : []);
@@ -323,9 +249,7 @@ export default function LiveBedsDashboardPage() {
         }
       })
       .catch(() => {
-        const defaultFacs: FacilityDto[] = [{ id: 'fac-kp2-01', name: 'MediNexa Super Speciality Hospital (Knowledge Park II)', code: 'FAC-KP2-01' } as any];
-        setFacilities(defaultFacs);
-        setSelectedFacility((prev) => prev || 'fac-kp2-01');
+        setFacilities([]);
       })
       .finally(() => setLoading(false));
   }, [apiUrl]);
@@ -915,11 +839,23 @@ export default function LiveBedsDashboardPage() {
             </div>
 
             {/* Bed Cards Grid */}
-            {filteredBeds.length === 0 ? (
+            {bedsLoadError ? (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-8 text-center shadow-xs space-y-2">
+                <AlertTriangle className="w-10 h-10 text-amber-600 mx-auto" />
+                <h3 className="text-base font-bold text-amber-900">Unable to load bed inventory</h3>
+                <p className="text-xs text-amber-800">{bedsLoadError}</p>
+              </div>
+            ) : filteredBeds.length === 0 ? (
               <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center shadow-xs">
                 <Bed className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-                <h3 className="text-base font-bold text-slate-800">No beds found</h3>
-                <p className="text-xs text-slate-500 mt-1">Try adjusting your filters or search query.</p>
+                <h3 className="text-base font-bold text-slate-800">
+                  {beds.length === 0 ? 'No physical beds registered yet' : 'No beds found'}
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  {beds.length === 0
+                    ? 'Register your clinical wards and rooms first, then add actual physical beds for this facility.'
+                    : 'Try adjusting your filters or search query.'}
+                </p>
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">

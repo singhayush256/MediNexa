@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { MediNexaLogo } from '@/components/brand/MediNexaLogo';
+import { getApiBaseUrl, fetchWithTimeout } from '@/lib/api-config';
 
 interface Slot {
   date: string;
@@ -64,7 +65,7 @@ export default function PublicDoctorProfilePage() {
   // Booking Confirmation Ticket State
   const [confirmationTicket, setConfirmationTicket] = useState<any | null>(null);
 
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api/v1';
+  const apiUrl = getApiBaseUrl();
 
   useEffect(() => {
     if (doctorId) {
@@ -76,7 +77,7 @@ export default function PublicDoctorProfilePage() {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch(`${apiUrl}/public/doctors/${doctorId}?date=${dateStr}`);
+      const res = await fetchWithTimeout(`${apiUrl}/public/doctors/${doctorId}?date=${dateStr}`, {}, 45000);
       if (!res.ok) throw new Error('Failed to load doctor profile');
       const data = await res.json();
       setDoctor(data);

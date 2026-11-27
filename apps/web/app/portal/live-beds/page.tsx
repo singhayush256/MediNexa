@@ -25,8 +25,7 @@ import {
 } from 'lucide-react';
 import { Button, Card, CardContent, CardHeader, CardTitle, StatCard } from '@/components/ui';
 import { io, Socket } from 'socket.io-client';
-import { getApiBaseUrl } from '@/lib/api-config';
-import { subscribeTelemetry, GlobalTelemetryState } from '@/lib/realtime-telemetry';
+import { getApiBaseUrl, fetchWithTimeout } from '@/lib/api-config';
 
 interface DepartmentStatus {
   name: string;
@@ -101,6 +100,13 @@ export default function LiveBedAvailabilityPage() {
     return Array.isArray(data?.facilities) ? data.facilities : [];
   }, [data?.facilities]);
 
+  const isUnregistered =
+    !fetchError &&
+    data !== null &&
+    (data.inventoryRegistered === false ||
+      data.status === 'UNREGISTERED' ||
+      data.availabilityStatus === 'BED_INVENTORY_NOT_REGISTERED');
+
   const fetchLiveBeds = useCallback(async (isManual = false) => {
     if (isManual) setRefreshing(true);
     setFetchError(null);
@@ -110,18 +116,29 @@ export default function LiveBedAvailabilityPage() {
           ? localStorage.getItem('medinexa_token') || localStorage.getItem('token')
           : null;
 
-      const res = await fetch(`${apiUrl}/bed-availability/live`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
+      const res = await fetchWithTimeout(
+        `${apiUrl}/bed-availability/live`,
+        {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        },
+        45000,
+      );
 
       if (res.ok) {
         const json: LiveBedData = await res.json();
-        setData(json);
+        if (!json || typeof json.totalBeds !== 'number') {
+          setData(null);
+          setFetchError('Live bed data unavailable');
+        } else {
+          setData(json);
+        }
       } else {
+        setData(null);
         setFetchError('Live bed data unavailable');
       }
     } catch (err) {
       console.warn('Failed to fetch live bed metrics:', err);
+      setData(null);
       setFetchError('Live bed data unavailable');
     } finally {
       setLoading(false);
@@ -166,55 +183,7 @@ export default function LiveBedAvailabilityPage() {
     };
     window.addEventListener('medinexa:telemetry:updated', handleTelemetryEvent);
 
-    // 3. Telemetry subscriber for 0ms instantaneous UI synchronization
-    const unsubTelemetry = subscribeTelemetry((state: GlobalTelemetryState) => {
-      const hA = state.hospitals?.HOSPITAL_A;
-      if (hA) {
-        setData((prev) => {
-          if (!prev) return prev;
-          const total = hA.totalBeds || prev.totalBeds;
-          const occ = hA.occupiedBeds !== undefined ? hA.occupiedBeds : prev.occupiedBeds;
-          const avail = hA.availableBeds !== undefined ? hA.availableBeds : Math.max(0, total - occ);
-          const rate = total > 0 ? Number(((occ / total) * 100).toFixed(1)) : 0;
-          const indicator: 'green' | 'yellow' | 'red' =
-            avail === 0 ? 'red' : avail <= 20 || rate >= 80 ? 'yellow' : 'green';
-
-          const updatedFacilities = prev.facilities?.map((f) => {
-            if (
-              f.id === 'HOSPITAL_A' ||
-              f.facilityId === 'HOSPITAL_A' ||
-              f.name.toLowerCase().includes('hospital a') ||
-              f.name.toLowerCase().includes('medinexa')
-            ) {
-              return {
-                ...f,
-                totalBeds: total,
-                occupiedBeds: occ,
-                availableBeds: avail,
-                status: indicator === 'green' ? 'AVAILABLE' : indicator === 'yellow' ? 'LIMITED' : 'FULL',
-                indicator,
-                lastUpdated: state.lastUpdated,
-              };
-            }
-            return f;
-          });
-
-          return {
-            ...prev,
-            totalBeds: total,
-            occupiedBeds: occ,
-            availableBeds: avail,
-            occupancyRate: rate,
-            status: indicator === 'green' ? 'AVAILABLE' : indicator === 'yellow' ? 'LIMITED' : 'FULL',
-            indicator,
-            lastUpdated: state.lastUpdated,
-            facilities: updatedFacilities,
-          };
-        });
-      }
-    });
-
-    // 4. Backend WebSocket
+    // 3. Backend WebSocket
     const wsUrl = apiUrl.replace(/\/api\/v1$/, '');
     let socket: Socket | null = null;
     try {
@@ -236,29 +205,7 @@ export default function LiveBedAvailabilityPage() {
         fetchLiveBeds();
       });
 
-      socket.on('bed.occupancy.updated', (payload: any) => {
-        const stats = payload?.stats || payload;
-        if (stats && (stats.availableBeds !== undefined || stats.totalBeds !== undefined)) {
-          setData((prev) => {
-            if (!prev) return prev;
-            const total = stats.totalBeds !== undefined ? stats.totalBeds : prev.totalBeds;
-            const occ = stats.occupiedBeds !== undefined ? stats.occupiedBeds : prev.occupiedBeds;
-            const avail = stats.availableBeds !== undefined ? stats.availableBeds : Math.max(0, total - occ);
-            const rate = total > 0 ? Number(((occ / total) * 100).toFixed(1)) : prev.occupancyRate;
-            const indicator: 'green' | 'yellow' | 'red' =
-              avail === 0 ? 'red' : avail <= 20 || rate >= 80 ? 'yellow' : 'green';
-            return {
-              ...prev,
-              totalBeds: total,
-              occupiedBeds: occ,
-              availableBeds: avail,
-              occupancyRate: rate,
-              status: indicator === 'green' ? 'AVAILABLE' : indicator === 'yellow' ? 'LIMITED' : 'FULL',
-              indicator,
-              lastUpdated: stats.lastUpdated || new Date().toISOString(),
-            };
-          });
-        }
+      socket.on('bed.occupancy.updated', () => {
         fetchLiveBeds();
       });
 
@@ -272,7 +219,6 @@ export default function LiveBedAvailabilityPage() {
     return () => {
       if (bc) bc.close();
       window.removeEventListener('medinexa:telemetry:updated', handleTelemetryEvent);
-      unsubTelemetry();
       if (socket) socket.disconnect();
     };
   }, [apiUrl, fetchLiveBeds]);
@@ -375,7 +321,13 @@ export default function LiveBedAvailabilityPage() {
         </div>
       </div>
 
-      {fetchError && !data && (
+      {loading && !data && !fetchError && (
+        <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 animate-pulse">
+          Checking live hospital bed inventory...
+        </div>
+      )}
+
+      {fetchError && (
         <div className="p-5 rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
@@ -394,26 +346,64 @@ export default function LiveBedAvailabilityPage() {
         </div>
       )}
 
-      {!fetchError && !loading && facilitiesList.length === 0 && (
-        <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-center space-y-2">
-          <Bed className="w-8 h-8 text-slate-400 mx-auto" />
-          <p className="text-sm font-bold text-slate-900 dark:text-slate-100">Bed inventory not registered</p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">No hospitals have registered physical ward and bed records yet.</p>
+      {!fetchError && !loading && isUnregistered && (
+        <div className="p-8 rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-center space-y-4 shadow-sm">
+          <div className="w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto border border-amber-200 dark:border-amber-800/60">
+            <Bed className="w-6 h-6" />
+          </div>
+          <div className="space-y-1.5 max-w-xl mx-auto">
+            <p className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
+              Hospital bed inventory has not been registered yet.
+            </p>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+              Network hospitals need to register their actual wards and physical beds before verified bed availability can be displayed.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            <Link
+              href="/portal/nearby-hospitals"
+              className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-xs transition"
+            >
+              Find Nearby Hospitals (LocationIQ)
+            </Link>
+            <Link
+              href="/dashboard/hospital/beds"
+              className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold transition"
+            >
+              Admin: Register Wards &amp; Physical Beds
+            </Link>
+          </div>
         </div>
       )}
 
-      {/* Patient Strict Read-Only Notice */}
-      <div className="p-3.5 rounded-2xl bg-teal-50/80 dark:bg-teal-950/30 border border-teal-200/80 dark:border-teal-800/60 flex items-center justify-between gap-3 text-xs text-teal-900 dark:text-teal-200">
-        <div className="flex items-center gap-2.5">
-          <ShieldCheck className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
-          <span>
-            <strong>Patient Read-Only Telemetry:</strong> Bed statuses and counts are updated live across all departments. Bed assignments, releases, and status changes are managed directly by hospital medical staff (Nurses, Receptionists, Doctors, and Hospital Admins).
-          </span>
-        </div>
-        <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-teal-600 text-white shrink-0">
-          LIVE FEED
-        </span>
-      </div>
+      {!fetchError && !isUnregistered && data && (
+        <>
+          {data.totalBeds > 0 && data.availableBeds === 0 && (
+            <div className="p-4 rounded-2xl border border-rose-300 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/30 flex items-center justify-between gap-3 text-xs text-rose-900 dark:text-rose-200">
+              <div className="flex items-center gap-2.5">
+                <XCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                <span>
+                  <strong>0 Available (Verified Full Capacity):</strong> All {data.totalBeds} registered network beds are currently occupied, reserved, cleaning, or under maintenance.
+                </span>
+              </div>
+              <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-rose-600 text-white shrink-0">
+                0 AVAILABLE
+              </span>
+            </div>
+          )}
+
+          {/* Patient Strict Read-Only Notice */}
+          <div className="p-3.5 rounded-2xl bg-teal-50/80 dark:bg-teal-950/30 border border-teal-200/80 dark:border-teal-800/60 flex items-center justify-between gap-3 text-xs text-teal-900 dark:text-teal-200">
+            <div className="flex items-center gap-2.5">
+              <ShieldCheck className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+              <span>
+                <strong>Patient Read-Only Telemetry:</strong> Bed statuses and counts are updated live across all departments. Bed assignments, releases, and status changes are managed directly by hospital medical staff (Nurses, Receptionists, Doctors, and Hospital Admins).
+              </span>
+            </div>
+            <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-teal-600 text-white shrink-0">
+              LIVE FEED
+            </span>
+          </div>
 
       {/* Hospital Search & Selector Bar */}
       <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -589,19 +579,19 @@ export default function LiveBedAvailabilityPage() {
                 <div>
                   <div className="text-[10px] font-bold text-slate-400 uppercase">Available</div>
                   <div className="text-xl font-extrabold text-emerald-600 dark:text-emerald-400">
-                    {selectedHospital.icuAvailable}
+                    {selectedHospital.icuAvailable ?? 0}
                   </div>
                 </div>
                 <div>
                   <div className="text-[10px] font-bold text-slate-400 uppercase">Occupied</div>
                   <div className="text-xl font-extrabold text-slate-700 dark:text-slate-300">
-                    {(selectedHospital.icuBeds || 20) - selectedHospital.icuAvailable}
+                    {Math.max(0, (selectedHospital.icuBeds ?? 0) - (selectedHospital.icuAvailable ?? 0))}
                   </div>
                 </div>
                 <div>
                   <div className="text-[10px] font-bold text-slate-400 uppercase">Total</div>
                   <div className="text-xl font-extrabold text-slate-900 dark:text-slate-100">
-                    {selectedHospital.icuBeds || 20}
+                    {selectedHospital.icuBeds ?? 0}
                   </div>
                 </div>
               </div>
@@ -629,19 +619,19 @@ export default function LiveBedAvailabilityPage() {
                 <div>
                   <div className="text-[10px] font-bold text-slate-400 uppercase">Available</div>
                   <div className="text-xl font-extrabold text-emerald-600 dark:text-emerald-400">
-                    {selectedHospital.generalAvailable}
+                    {selectedHospital.generalAvailable ?? 0}
                   </div>
                 </div>
                 <div>
                   <div className="text-[10px] font-bold text-slate-400 uppercase">Occupied</div>
                   <div className="text-xl font-extrabold text-slate-700 dark:text-slate-300">
-                    {(selectedHospital.generalBeds || 60) - selectedHospital.generalAvailable}
+                    {Math.max(0, (selectedHospital.generalBeds ?? 0) - (selectedHospital.generalAvailable ?? 0))}
                   </div>
                 </div>
                 <div>
                   <div className="text-[10px] font-bold text-slate-400 uppercase">Total</div>
                   <div className="text-xl font-extrabold text-slate-900 dark:text-slate-100">
-                    {selectedHospital.generalBeds || 60}
+                    {selectedHospital.generalBeds ?? 0}
                   </div>
                 </div>
               </div>
@@ -669,19 +659,19 @@ export default function LiveBedAvailabilityPage() {
                 <div>
                   <div className="text-[10px] font-bold text-slate-400 uppercase">Available</div>
                   <div className="text-xl font-extrabold text-emerald-600 dark:text-emerald-400">
-                    {selectedHospital.emergencyAvailable}
+                    {selectedHospital.emergencyAvailable ?? 0}
                   </div>
                 </div>
                 <div>
                   <div className="text-[10px] font-bold text-slate-400 uppercase">Occupied</div>
                   <div className="text-xl font-extrabold text-slate-700 dark:text-slate-300">
-                    {(selectedHospital.emergencyBeds || 20) - selectedHospital.emergencyAvailable}
+                    {Math.max(0, (selectedHospital.emergencyBeds ?? 0) - (selectedHospital.emergencyAvailable ?? 0))}
                   </div>
                 </div>
                 <div>
                   <div className="text-[10px] font-bold text-slate-400 uppercase">Total</div>
                   <div className="text-xl font-extrabold text-slate-900 dark:text-slate-100">
-                    {selectedHospital.emergencyBeds || 20}
+                    {selectedHospital.emergencyBeds ?? 0}
                   </div>
                 </div>
               </div>
@@ -709,16 +699,16 @@ export default function LiveBedAvailabilityPage() {
                   </span>
                 </div>
                 <div className="flex items-baseline gap-3">
-                  <span className="text-3xl sm:text-4xl font-black text-teal-600 dark:text-teal-400">
-                    {data?.availableBeds ?? 0}
+                  <span className={`text-3xl sm:text-4xl font-black ${data.availableBeds === 0 ? 'text-rose-600 dark:text-rose-400' : 'text-teal-600 dark:text-teal-400'}`}>
+                    {data.availableBeds === 0 ? '0 Available' : data.availableBeds}
                   </span>
                   <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                    of {data?.totalBeds ?? 0} total
+                    of {data.totalBeds} total
                   </span>
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between pt-1 border-t border-teal-100 dark:border-teal-900/40">
-                  <span>Capacity Status</span>
-                  {data && getStatusBadge(data.indicator, data.status)}
+                  <span>Reserved: {data.reservedBeds ?? 0} • Cleaning: {data.cleaningBeds ?? 0}</span>
+                  {getStatusBadge(data.indicator, data.status)}
                 </div>
               </div>
             </Card>
@@ -736,7 +726,7 @@ export default function LiveBedAvailabilityPage() {
                 </div>
                 <div className="flex items-baseline gap-3">
                   <span className="text-3xl sm:text-4xl font-black text-blue-600 dark:text-blue-400">
-                    {data?.occupiedBeds ?? 0}
+                    {data.occupiedBeds}
                   </span>
                   <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                     Active Patients
@@ -745,7 +735,7 @@ export default function LiveBedAvailabilityPage() {
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between pt-1 border-t border-blue-100 dark:border-blue-900/40">
                   <span>Network Occupancy</span>
                   <span className="font-bold text-slate-800 dark:text-slate-200">
-                    {data?.occupancyRate ?? 0}%
+                    {data.occupancyRate}%
                   </span>
                 </div>
               </div>
@@ -907,6 +897,8 @@ export default function LiveBedAvailabilityPage() {
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
 
       {/* Emergency Hotline Banner */}

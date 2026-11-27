@@ -360,9 +360,9 @@ export class SuperAdminService {
 
         // Read-only Operational Statistics
         stats: {
-          totalStaff: staffCount || 1,
+          totalStaff: staffCount,
           totalDoctors: f.doctors.length,
-          totalPatients: Math.max(f.admissions.length, 1),
+          totalPatients: f.admissions.length,
           totalBeds,
           occupiedBeds,
           availableBeds,
@@ -513,8 +513,8 @@ export class SuperAdminService {
 
       // Operational Summary
       operationalSummary: {
-        totalPatients: Math.max(facility.admissions.length, 1),
-        totalStaff: totalStaff || 1,
+        totalPatients: facility.admissions.length,
+        totalStaff,
         doctors: doctorsCount,
         nurses: nursesCount,
         totalBeds,
@@ -788,16 +788,15 @@ export class SuperAdminService {
         },
       }).catch(() => null);
 
-      // Step E: Create default core departments
+      // Step E: Create explicitly supplied departments (never fabricate fictional wards or beds)
       const deptList = Array.isArray(dto.departments)
         ? dto.departments
         : typeof dto.departments === 'string'
         ? dto.departments.split(',').map((d) => d.trim()).filter(Boolean)
-        : ['General Medicine'];
+        : [];
 
-      let defaultDept: any = null;
       for (const deptName of deptList) {
-        const d = await tx.department.create({
+        await tx.department.create({
           data: {
             facilityId: facility.id,
             name: deptName,
@@ -805,50 +804,27 @@ export class SuperAdminService {
             status: 'ACTIVE',
           },
         }).catch(() => null);
-        if (!defaultDept && d) defaultDept = d;
       }
 
-      if (defaultDept) {
-        await tx.ward.create({
-          data: {
-            facilityId: facility.id,
-            departmentId: defaultDept.id,
-            name: 'General Ward',
-            code: `${cleanCode}-GW-01`,
-            wardType: 'GENERAL',
-            status: 'ACTIVE',
-          },
-        }).catch(() => null);
-      }
-
-      // Step F: Provision Bed Status if bedCapacity provided
-      const bedCap = Number(dto.bedCapacity) || 50;
-      const icuCap = Number(dto.icuCapacity) || 10;
-      const emgCap = Math.min(10, Math.floor(bedCap * 0.15));
-      const genCap = Math.max(0, bedCap - icuCap - emgCap);
-
+      // Step F: Initialize bed status strictly as UNREGISTERED (0 physical beds) until Hospital Admin registers wards & physical beds
       await tx.hospitalBedStatus.upsert({
         where: { facilityId: facility.id },
         create: {
           facilityId: facility.id,
           hospitalName: facility.name,
-          totalBeds: bedCap,
-          availableBeds: bedCap,
+          totalBeds: 0,
+          availableBeds: 0,
           occupiedBeds: 0,
-          icuBeds: icuCap,
-          icuAvailable: icuCap,
-          emergencyBeds: emgCap,
-          emergencyAvailable: emgCap,
-          generalBeds: genCap,
-          generalAvailable: genCap,
-          status: 'AVAILABLE',
+          icuBeds: 0,
+          icuAvailable: 0,
+          emergencyBeds: 0,
+          emergencyAvailable: 0,
+          generalBeds: 0,
+          generalAvailable: 0,
+          status: 'UNREGISTERED',
         },
         update: {
           hospitalName: facility.name,
-          totalBeds: bedCap,
-          availableBeds: bedCap,
-          icuBeds: icuCap,
-          icuAvailable: icuCap,
         },
       }).catch(() => null);
 

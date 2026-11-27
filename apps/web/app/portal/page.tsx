@@ -47,16 +47,20 @@ import {
   clearStoredDosesForDate,
   getFriendlyLocalDate,
 } from '@/lib/medication-sync';
-import { subscribeTelemetry, GlobalTelemetryState } from '@/lib/realtime-telemetry';
 import { io, Socket } from 'socket.io-client';
 
 interface LiveBedData {
   hospitalName: string;
+  facilityId?: string;
   totalBeds: number;
   occupiedBeds: number;
   availableBeds: number;
+  reservedBeds?: number;
+  cleaningBeds?: number;
+  inventoryRegistered?: boolean;
+  availabilityStatus?: string;
   occupancyRate: number;
-  status: 'AVAILABLE' | 'LIMITED' | 'FULL';
+  status: 'AVAILABLE' | 'LIMITED' | 'FULL' | 'UNREGISTERED';
   indicator: 'green' | 'yellow' | 'red';
   lastUpdated: string;
 }
@@ -109,17 +113,10 @@ export default function PatientPortalDashboard() {
   const [analytics, setAnalytics] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
-  // Live Bed Availability Telemetry State (Default 100 registered beds capacity)
-  const [bedData, setBedData] = useState<LiveBedData | null>({
-    hospitalName: 'MediNexa General Hospital (Hospital A)',
-    totalBeds: 100,
-    occupiedBeds: 24,
-    availableBeds: 76,
-    occupancyRate: 24.0,
-    status: 'AVAILABLE',
-    indicator: 'green',
-    lastUpdated: new Date().toISOString(),
-  });
+  // Live Bed Availability Telemetry State (Verified from backend; never pre-populated with fake numbers)
+  const [bedData, setBedData] = useState<LiveBedData | null>(null);
+  const [bedLoading, setBedLoading] = useState(true);
+  const [bedError, setBedError] = useState<string | null>(null);
   const [bedRefreshing, setBedRefreshing] = useState(false);
   const [countdown, setCountdown] = useState(30);
 
@@ -309,16 +306,42 @@ export default function PatientPortalDashboard() {
   }, [activeDateKey, loadDosesWithStorage]);
 
   // 1. Fetch Live Bed Availability Telemetry
-  const fetchLiveBedStats = useCallback(async () => {
+  const fetchLiveBedStats = useCallback(async (isManual = false) => {
+    if (isManual) setBedRefreshing(true);
     try {
-      const res = await fetchWithTimeout(`${apiUrl}/bed-availability/live`, {}, 15000);
+      const token =
+        typeof window !== 'undefined'
+          ? localStorage.getItem('medinexa_token') ||
+            localStorage.getItem('token') ||
+            (typeof document !== 'undefined' ? document.cookie.match(/medinexa_token=([^;]+)/)?.[1] : null)
+          : null;
+
+      const res = await fetchWithTimeout(
+        `${apiUrl}/bed-availability/live`,
+        {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        },
+        45000,
+      );
       if (res.ok) {
         const json = await res.json();
-        setBedData(json);
+        if (!json || typeof json.totalBeds !== 'number') {
+          setBedData(null);
+          setBedError('Live bed data unavailable');
+        } else {
+          setBedData(json);
+          setBedError(null);
+        }
+      } else {
+        setBedData(null);
+        setBedError('Live bed data unavailable');
       }
     } catch (err) {
       console.warn('Failed to load live bed stats:', err);
+      setBedData(null);
+      setBedError('Live bed data unavailable');
     } finally {
+      setBedLoading(false);
       setBedRefreshing(false);
       setCountdown(30);
     }
@@ -356,32 +379,7 @@ export default function PatientPortalDashboard() {
     };
     window.addEventListener('medinexa:telemetry:updated', handleTelemetryUpdate);
 
-    // 3. Telemetry subscriber for immediate state reflection
-    const unsubTelemetry = subscribeTelemetry((state: GlobalTelemetryState) => {
-      const hA = state.hospitals?.HOSPITAL_A;
-      if (hA) {
-        setBedData((prev) => {
-          const total = hA.totalBeds || 100;
-          const occ = hA.occupiedBeds || 0;
-          const avail = hA.availableBeds ?? Math.max(0, total - occ);
-          const rate = hA.occupancyRate || Number(((occ / total) * 100).toFixed(1));
-          const indicator: 'green' | 'yellow' | 'red' =
-            avail === 0 ? 'red' : avail <= 20 || rate >= 80 ? 'yellow' : 'green';
-          return {
-            hospitalName: prev?.hospitalName || hA.name,
-            totalBeds: total,
-            occupiedBeds: occ,
-            availableBeds: avail,
-            occupancyRate: rate,
-            status: indicator === 'green' ? 'AVAILABLE' : indicator === 'yellow' ? 'LIMITED' : 'FULL',
-            indicator,
-            lastUpdated: state.lastUpdated,
-          };
-        });
-      }
-    });
-
-    // 4. WebSocket connection for cross-device real-time sync
+    // 3. WebSocket connection for cross-device real-time sync
     const wsUrl = apiUrl.replace(/\/api\/v1$/, '');
     let socket: Socket | null = null;
     try {
@@ -392,40 +390,14 @@ export default function PatientPortalDashboard() {
 
       socket.on('bed.status.changed', () => {
         fetchLiveBedStats();
+        fetchActiveAdmission();
       });
 
-      socket.on('bed.occupancy.updated', (payload: any) => {
-        const stats = payload?.stats || payload;
-        if (stats && (stats.availableBeds !== undefined || stats.totalBeds !== undefined)) {
-          setBedData((prev) => {
-            if (!prev) return prev;
-            const total = stats.totalBeds !== undefined ? stats.totalBeds : prev.totalBeds;
-            const occ = stats.occupiedBeds !== undefined ? stats.occupiedBeds : prev.occupiedBeds;
-            const avail = stats.availableBeds !== undefined ? stats.availableBeds : Math.max(0, total - occ);
-            const rate = total > 0 ? Number(((occ / total) * 100).toFixed(1)) : prev.occupancyRate;
-            const indicator: 'green' | 'yellow' | 'red' =
-              avail === 0 ? 'red' : avail <= 20 || rate >= 80 ? 'yellow' : 'green';
-            return {
-              ...prev,
-              totalBeds: total,
-              occupiedBeds: occ,
-              availableBeds: avail,
-              occupancyRate: rate,
-              status: indicator === 'green' ? 'AVAILABLE' : indicator === 'yellow' ? 'LIMITED' : 'FULL',
-              indicator,
-              lastUpdated: stats.lastUpdated || new Date().toISOString(),
-            };
-          });
-        }
+      socket.on('bed.occupancy.updated', () => {
         fetchLiveBedStats();
       });
 
       socket.on('bed.transfer.completed', () => {
-        fetchLiveBedStats();
-        fetchActiveAdmission();
-      });
-
-      socket.on('bed.status.changed', () => {
         fetchLiveBedStats();
         fetchActiveAdmission();
       });
@@ -447,7 +419,6 @@ export default function PatientPortalDashboard() {
       clearInterval(interval);
       if (bc) bc.close();
       window.removeEventListener('medinexa:telemetry:updated', handleTelemetryUpdate);
-      unsubTelemetry();
       if (socket) socket.disconnect();
     };
   }, [apiUrl, fetchLiveBedStats, fetchActiveAdmission]);
@@ -786,7 +757,12 @@ export default function PatientPortalDashboard() {
                 <span>Syncs in <span className="font-bold text-teal-600 dark:text-teal-400">{countdown}s</span></span>
               </div>
 
-              {bedData && getBedStatusBadge(bedData.indicator)}
+              {bedData &&
+                !bedError &&
+                bedData.inventoryRegistered !== false &&
+                bedData.status !== 'UNREGISTERED' &&
+                bedData.availabilityStatus !== 'BED_INVENTORY_NOT_REGISTERED' &&
+                getBedStatusBadge(bedData.indicator)}
 
               <Link
                 href="/portal/live-beds"
@@ -798,56 +774,123 @@ export default function PatientPortalDashboard() {
             </div>
           </div>
 
-          {/* Three Key Metrics: Total, Occupied, Available Beds */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            {/* Total Beds */}
-            <div className="p-4 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-1">
-              <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                Total Beds
-              </span>
-              <div className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-slate-100">
-                {bedData?.totalBeds ?? 250}
-              </div>
-              <p className="text-[11px] text-slate-400">Network Registered Capacity</p>
+          {bedLoading && !bedData && !bedError ? (
+            <div className="p-6 rounded-2xl bg-white/80 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 animate-pulse">
+              Verifying real-time hospital bed inventory...
             </div>
-
-            {/* Occupied Beds */}
-            <div className="p-4 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-1">
-              <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                Occupied Beds
-              </span>
-              <div className="text-2xl sm:text-3xl font-black text-purple-600 dark:text-purple-400">
-                {bedData?.occupiedBeds ?? 178}
+          ) : bedError || !bedData ? (
+            <div className="p-5 rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
+                <div>
+                  <p className="text-sm font-bold text-amber-900 dark:text-amber-200">Live bed data unavailable</p>
+                  <p className="text-xs text-amber-700 dark:text-amber-300">
+                    Unable to verify real-time hospital bed inventory from the backend. Not substituting zero.
+                  </p>
+                </div>
               </div>
-              <p className="text-[11px] text-slate-400">{bedData?.occupancyRate ?? 71.2}% Occupancy Rate</p>
+              <button
+                type="button"
+                onClick={() => fetchLiveBedStats(true)}
+                disabled={bedRefreshing}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer shrink-0 disabled:opacity-50"
+              >
+                {bedRefreshing ? 'Retrying...' : 'Retry'}
+              </button>
             </div>
-
-            {/* Available Beds (Green / Yellow / Red Indicator) */}
-            <div className={`p-4 rounded-2xl border shadow-sm space-y-1 ${
-              bedData?.indicator === 'green'
-                ? 'bg-emerald-50/80 dark:bg-emerald-950/20 border-emerald-500/30'
-                : bedData?.indicator === 'yellow'
-                ? 'bg-amber-50/80 dark:bg-amber-950/20 border-amber-500/30'
-                : 'bg-rose-50/80 dark:bg-rose-950/20 border-rose-500/30'
-            }`}>
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
-                  Available Beds
+          ) : bedData.inventoryRegistered === false ||
+            bedData.status === 'UNREGISTERED' ||
+            bedData.availabilityStatus === 'BED_INVENTORY_NOT_REGISTERED' ? (
+            <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/80 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="flex items-start gap-3.5">
+                <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 border border-amber-200 dark:border-amber-800/60">
+                  <Bed className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Hospital bed inventory has not been registered yet.
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Network hospitals need to register their actual wards and physical beds before verified bed availability can be displayed.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <Link
+                  href="/portal/nearby-hospitals"
+                  className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold transition"
+                >
+                  Find Nearby Hospitals
+                </Link>
+                <Link
+                  href="/dashboard/hospital/beds"
+                  className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold transition"
+                >
+                  Register Beds (Admin)
+                </Link>
+              </div>
+            </div>
+          ) : (
+            /* Three Key Metrics: Total, Occupied, Available Beds */
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {/* Total Beds */}
+              <div className="p-4 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-1">
+                <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                  Total Beds
                 </span>
-                <span className={`w-2.5 h-2.5 rounded-full ${
-                  bedData?.indicator === 'green' ? 'bg-emerald-500 animate-pulse' : bedData?.indicator === 'yellow' ? 'bg-amber-500' : 'bg-rose-500'
-                }`} />
+                <div className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-slate-100">
+                  {bedData.totalBeds}
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Network Registered Capacity
+                  {typeof bedData.reservedBeds === 'number' || typeof bedData.cleaningBeds === 'number'
+                    ? ` • ${bedData.reservedBeds ?? 0} Reserved • ${bedData.cleaningBeds ?? 0} Cleaning`
+                    : ''}
+                </p>
               </div>
-              <div className={`text-2xl sm:text-3xl font-black ${
-                bedData?.indicator === 'green' ? 'text-emerald-600 dark:text-emerald-400' : bedData?.indicator === 'yellow' ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'
+
+              {/* Occupied Beds */}
+              <div className="p-4 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-1">
+                <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                  Occupied Beds
+                </span>
+                <div className="text-2xl sm:text-3xl font-black text-purple-600 dark:text-purple-400">
+                  {bedData.occupiedBeds}
+                </div>
+                <p className="text-[11px] text-slate-400">{bedData.occupancyRate}% Occupancy Rate</p>
+              </div>
+
+              {/* Available Beds (Green / Yellow / Red Indicator) */}
+              <div className={`p-4 rounded-2xl border shadow-sm space-y-1 ${
+                bedData.availableBeds === 0
+                  ? 'bg-rose-50/80 dark:bg-rose-950/20 border-rose-500/30'
+                  : bedData.indicator === 'green'
+                  ? 'bg-emerald-50/80 dark:bg-emerald-950/20 border-emerald-500/30'
+                  : 'bg-amber-50/80 dark:bg-amber-950/20 border-amber-500/30'
               }`}>
-                {bedData?.availableBeds ?? 72}
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
+                    Available Beds
+                  </span>
+                  <span className={`w-2.5 h-2.5 rounded-full ${
+                    bedData.availableBeds === 0 ? 'bg-rose-500' : bedData.indicator === 'green' ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+                  }`} />
+                </div>
+                <div className={`text-2xl sm:text-3xl font-black ${
+                  bedData.availableBeds === 0 ? 'text-rose-600 dark:text-rose-400' : bedData.indicator === 'green' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'
+                }`}>
+                  {bedData.availableBeds === 0 ? '0 Available' : bedData.availableBeds}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {bedData.availableBeds === 0
+                    ? 'Verified Full Capacity — No Immediate Free Beds'
+                    : bedData.indicator === 'green'
+                    ? 'Ready for Immediate Admission'
+                    : 'Limited Capacity Available'}
+                </p>
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {bedData?.indicator === 'green' ? 'Ready for Immediate Admission' : bedData?.indicator === 'yellow' ? 'Limited Capacity Available' : 'No Immediate Free Beds'}
-              </p>
             </div>
-          </div>
+          )}
 
           {/* Quick Footer Links */}
           <div className="flex flex-wrap items-center justify-between pt-2 border-t border-slate-200/60 dark:border-slate-800/60 text-xs">

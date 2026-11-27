@@ -56,7 +56,10 @@ export class PublicService {
   }
 
   async getPublicDoctors(query: PublicDoctorQueryDto) {
-    const where: any = { status: 'ACTIVE' };
+    const where: any = {
+      status: 'ACTIVE',
+      facility: { status: 'ACTIVE' },
+    };
     if (query.specialtyId) where.specialtyId = query.specialtyId;
     if (query.facilityId) where.facilityId = query.facilityId;
     if (query.search) {
@@ -71,7 +74,7 @@ export class PublicService {
       where,
       include: {
         user: { select: { firstName: true, lastName: true } },
-        facility: { select: { id: true, name: true, code: true, address: true, city: true } },
+        facility: { select: { id: true, name: true, code: true, address: true, city: true, status: true } },
         department: { select: { id: true, name: true, code: true } },
         specialty: { select: { id: true, name: true, code: true } },
       },
@@ -86,13 +89,13 @@ export class PublicService {
       where: { id },
       include: {
         user: { select: { firstName: true, lastName: true } },
-        facility: { select: { id: true, name: true, code: true, address: true, city: true } },
+        facility: { select: { id: true, name: true, code: true, address: true, city: true, status: true } },
         department: { select: { id: true, name: true, code: true } },
         specialty: { select: { id: true, name: true, code: true } },
       },
     });
 
-    if (!doctor) {
+    if (!doctor || doctor.status !== 'ACTIVE' || (doctor.facility?.status && doctor.facility.status !== 'ACTIVE')) {
       throw new NotFoundException(`Doctor with ID '${id}' not found`);
     }
 
