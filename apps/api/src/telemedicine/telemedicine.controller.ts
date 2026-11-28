@@ -19,6 +19,12 @@ export class TelemedicineController {
   constructor(private readonly telemedicineService: TelemedicineService) {}
 
   @UseGuards(JwtAuthGuard)
+  @Get('ice-servers')
+  getIceServers() {
+    return this.telemedicineService.getIceServers();
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Post('session')
   async createSession(@Body() dto: CreateTelemedicineSessionDto, @Req() req: any) {
     return this.telemedicineService.createSession(dto, req.user);

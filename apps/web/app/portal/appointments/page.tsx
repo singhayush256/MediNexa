@@ -372,6 +372,49 @@ export default function PatientAppointmentsPage() {
         }, 12000);
         if (res.ok) {
           data = await res.json();
+          if (paymentOption === 'PAY_NOW' && data?.id && data?.patientId) {
+            try {
+              const payAmount = Number(selectedDoctor.consultationFee || (selectedDoctor as any).fee || 800);
+              const payContext = isTelehealth ? 'CONSULTATION' : 'APPOINTMENT';
+              const orderRes = await fetchWithTimeout(`${apiUrl}/payments/create-order`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                },
+                body: JSON.stringify({
+                  amount: payAmount,
+                  context: payContext,
+                  patientId: data.patientId,
+                  facilityId: data.facilityId,
+                  entityId: data.id,
+                  notes: `${payContext} fee for ${data.appointmentNumber || 'Consultation'}`,
+                }),
+              }, 10000);
+              if (orderRes.ok) {
+                const orderData = await orderRes.json();
+                await fetchWithTimeout(`${apiUrl}/payments/verify`, {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                  },
+                  body: JSON.stringify({
+                    razorpayOrderId: orderData.orderId,
+                    razorpayPaymentId: `DEMO_TXN_${Date.now()}`,
+                    patientId: data.patientId,
+                    facilityId: data.facilityId,
+                    context: payContext,
+                    amount: payAmount,
+                    entityId: data.id,
+                    paymentMethod: 'UPI',
+                  }),
+                }, 10000);
+              }
+            } catch (payErr) {
+              console.warn('Payment verification request failed:', payErr);
+            }
+          }
         }
       } catch (e) {
         console.warn('API booking unreachable, falling back to local confirmed booking');

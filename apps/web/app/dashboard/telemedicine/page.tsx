@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
+import Link from 'next/link';
 import {
   Video,
   Mic,
@@ -30,6 +31,7 @@ import { getApiBaseUrl } from '@/lib/api-config';
 
 export default function TelemedicineWorkstationPage() {
   const [inCall, setInCall] = useState(false);
+  const [liveSessions, setLiveSessions] = useState<any[]>([]);
   const [micOn, setMicOn] = useState(true);
   const [videoOn, setVideoOn] = useState(true);
   const [screenSharing, setScreenSharing] = useState(false);
@@ -138,6 +140,23 @@ export default function TelemedicineWorkstationPage() {
       }
     };
   }, [inCall, videoOn]);
+
+  useEffect(() => {
+    const token =
+      typeof window !== 'undefined'
+        ? localStorage.getItem('medinexa_token') || localStorage.getItem('token')
+        : null;
+    if (!token || token.startsWith('demo_')) return;
+
+    fetch(`${getApiBaseUrl()}/telemedicine/my-sessions`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (Array.isArray(data)) setLiveSessions(data);
+      })
+      .catch(() => {});
+  }, []);
 
   const handleSendMessage = (e: React.FormEvent) => {
     e.preventDefault();
@@ -286,6 +305,64 @@ export default function TelemedicineWorkstationPage() {
               )}
             </div>
           </div>
+
+          {liveSessions.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Scheduled &amp; Paid Telemedicine Consultations</CardTitle>
+                <CardDescription>
+                  Verified consultation rooms with real-time payment synchronization
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {liveSessions.map((s) => {
+                  const patName = s.patient?.user
+                    ? `${s.patient.user.firstName} ${s.patient.user.lastName}`.trim()
+                    : 'Patient';
+                  const isPaid = Boolean(
+                    s.appointment?.invoices?.some((inv: any) => inv.paymentStatus === 'PAID'),
+                  );
+                  const isCompleted = s.status === 'COMPLETED';
+                  return (
+                    <div
+                      key={s.id}
+                      className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                            {patName}
+                          </span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                            {s.status}
+                          </span>
+                          {isPaid && (
+                            <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                              {isCompleted ? 'Payment Completed · Consultation Completed' : 'Payment Completed'}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500">
+                          {s.appointment?.appointmentNumber ? `${s.appointment.appointmentNumber} • ` : ''}
+                          Room {s.roomName}
+                          {s.scheduledStartTime
+                            ? ` • ${new Date(s.scheduledStartTime).toLocaleString()}`
+                            : ''}
+                        </p>
+                      </div>
+                      <Link
+                        href={`/dashboard/telemedicine/${s.id}`}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-xs transition"
+                      >
+                        <Video className="w-3.5 h-3.5" />
+                        <span>{isCompleted ? 'View Consultation' : 'Start Call'}</span>
+                      </Link>
+                    </div>
+                  );
+                })}
+              </CardContent>
+            </Card>
+          )}
 
           {inCall ? (
             /* Active Video Workstation */

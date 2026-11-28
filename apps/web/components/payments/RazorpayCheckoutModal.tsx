@@ -67,11 +67,19 @@ export function RazorpayCheckoutModal({
 
     try {
       const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api/v1';
+      const token =
+        typeof window !== 'undefined'
+          ? localStorage.getItem('medinexa_token') || localStorage.getItem('token')
+          : null;
+      const headers: HeadersInit = {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      };
 
       // 1. Create Payment Order
       const orderRes = await fetch(`${apiUrl}/payments/create-order`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           amount,
           context,
@@ -88,7 +96,7 @@ export function RazorpayCheckoutModal({
       const mockPayId = `DEMO_TXN_${Date.now()}_${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
       const verifyRes = await fetch(`${apiUrl}/payments/verify`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           razorpayOrderId: orderData.orderId,
           razorpayPaymentId: mockPayId,

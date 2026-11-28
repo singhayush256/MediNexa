@@ -14,6 +14,12 @@ interface SessionData {
   patient?: { user?: { firstName: string; lastName: string } };
   doctor?: { user?: { firstName: string; lastName: string } };
   facility?: { id: string; name: string };
+  appointment?: {
+    id: string;
+    appointmentNumber?: string;
+    status?: string;
+    invoices?: Array<{ paymentStatus: string; totalAmount?: number }>;
+  };
   chatMessages?: { id: string; senderName: string; message: string; sentAt: string }[];
 }
 
@@ -219,7 +225,14 @@ export default function VirtualConsultationRoomPage({ params }: { params: { sess
           </div>
         </div>
 
-        <div className="flex items-center space-x-3">
+        <div className="flex flex-wrap items-center space-x-3 gap-y-2">
+          {session.appointment?.invoices?.some((inv) => inv.paymentStatus === 'PAID') && (
+            <span className="px-3 py-1 bg-emerald-100 text-emerald-800 border border-emerald-300 font-extrabold text-xs rounded-full">
+              {session.status === 'COMPLETED'
+                ? 'Payment Completed · Consultation Completed'
+                : 'Payment Completed'}
+            </span>
+          )}
           <span className="px-3 py-1 bg-emerald-100 text-emerald-800 border border-emerald-300 font-extrabold text-xs rounded-full flex items-center space-x-1.5">
             <span className="w-2 h-2 rounded-full bg-emerald-600 animate-ping"></span>
             <span>RTC CONNECTED HD</span>

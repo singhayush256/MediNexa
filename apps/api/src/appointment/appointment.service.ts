@@ -994,6 +994,26 @@ export class AppointmentService {
         department: true,
         specialty: true,
         encounter: true,
+        invoices: {
+          select: {
+            id: true,
+            invoiceNumber: true,
+            paymentStatus: true,
+            totalAmount: true,
+            paidAmount: true,
+            updatedAt: true,
+          },
+        },
+        telemedicineSession: {
+          select: {
+            id: true,
+            roomName: true,
+            status: true,
+            actualStartTime: true,
+            endTime: true,
+            durationMinutes: true,
+          },
+        },
       },
       orderBy: [{ appointmentDate: 'desc' }, { startTime: 'asc' }],
     });
@@ -1009,6 +1029,26 @@ export class AppointmentService {
         department: true,
         specialty: true,
         encounter: true,
+        invoices: {
+          select: {
+            id: true,
+            invoiceNumber: true,
+            paymentStatus: true,
+            totalAmount: true,
+            paidAmount: true,
+            updatedAt: true,
+          },
+        },
+        telemedicineSession: {
+          select: {
+            id: true,
+            roomName: true,
+            status: true,
+            actualStartTime: true,
+            endTime: true,
+            durationMinutes: true,
+          },
+        },
       },
     });
 

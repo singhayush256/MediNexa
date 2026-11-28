@@ -4,13 +4,16 @@ import {
   BadRequestException,
   ForbiddenException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationService } from '../notification/notification.service';
+import { ClinicalEventBusService } from '../common/events/clinical-event-bus.service';
 import { CreateTelemedicineSessionDto } from './dto/create-telemedicine-session.dto';
 import { JoinSessionDto } from './dto/join-session.dto';
 import { SendChatMessageDto } from './dto/send-chat-message.dto';
 import { UpdateSessionStatusDto } from './dto/update-session-status.dto';
-import { SessionStatus, ParticipantRole, NoteType, NoteStatus, PrescriptionStatus } from '@prisma/client';
+import { SessionStatus, ParticipantRole, NoteType, NoteStatus, PrescriptionStatus, AppointmentStatus } from '@prisma/client';
 import { RoleCode } from '@medinexa/types';
 import { randomUUID } from 'crypto';
 
@@ -18,7 +21,35 @@ import { randomUUID } from 'crypto';
 export class TelemedicineService {
   private readonly logger = new Logger(TelemedicineService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly notificationService?: NotificationService,
+    @Optional() private readonly clinicalEventBus?: ClinicalEventBusService,
+  ) {}
+
+  /**
+   * Returns STUN and environment-configured TURN ICE servers for WebRTC NAT traversal.
+   * Never hardcodes private TURN credentials in source code.
+   */
+  getIceServers() {
+    const iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }> = [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+    ];
+
+    const turnUrl = process.env.WEBRTC_TURN_URL;
+    if (turnUrl) {
+      const turnEntry: { urls: string; username?: string; credential?: string } = { urls: turnUrl };
+      if (process.env.WEBRTC_TURN_USERNAME) turnEntry.username = process.env.WEBRTC_TURN_USERNAME;
+      if (process.env.WEBRTC_TURN_CREDENTIAL) turnEntry.credential = process.env.WEBRTC_TURN_CREDENTIAL;
+      iceServers.push(turnEntry);
+    }
+
+    return {
+      iceServers,
+      turnConfigured: Boolean(turnUrl),
+    };
+  }
 
   private checkSessionParticipantOrAdmin(session: any, user: any) {
     const userRole = user.roleCode || user.role?.code;
@@ -158,7 +189,7 @@ export class TelemedicineService {
   async startSession(id: string, user: any) {
     const session = await this.prisma.telemedicineSession.findUnique({
       where: { id },
-      include: { doctor: true, patient: true },
+      include: { doctor: { include: { user: true } }, patient: { include: { user: true } } },
     });
 
     if (!session) {
@@ -172,13 +203,52 @@ export class TelemedicineService {
       where: { id },
       data: {
         status: SessionStatus.LIVE,
-        actualStartTime: now,
+        actualStartTime: session.actualStartTime || now,
       },
       include: {
-        patient: { include: { user: { select: { firstName: true, lastName: true } } } },
-        doctor: { include: { user: { select: { firstName: true, lastName: true } } } },
+        patient: { include: { user: { select: { id: true, firstName: true, lastName: true } } } },
+        doctor: { include: { user: { select: { id: true, firstName: true, lastName: true } } } },
+        appointment: { include: { invoices: true } },
       },
     });
+
+    if (session.appointmentId) {
+      await this.prisma.appointment
+        .update({
+          where: { id: session.appointmentId },
+          data: { status: AppointmentStatus.IN_PROGRESS },
+        })
+        .catch(() => null);
+    }
+
+    const patientUserId = session.patient?.userId || session.patient?.user?.id;
+    const doctorName = session.doctor?.user
+      ? `Dr. ${session.doctor.user.firstName} ${session.doctor.user.lastName}`.trim()
+      : 'Your Doctor';
+
+    if (patientUserId && this.notificationService) {
+      await this.notificationService
+        .createNotification({
+          userId: patientUserId,
+          type: 'APPOINTMENT_CONFIRMED' as any,
+          title: 'Video Consultation Started',
+          message: `${doctorName} has started your telemedicine video consultation. You can join the call now.`,
+          entityType: 'TelemedicineSession',
+          entityId: session.id,
+        })
+        .catch(() => null);
+    }
+
+    if (this.clinicalEventBus && session.appointmentId) {
+      this.clinicalEventBus.emit('appointment.updated', {
+        id: session.appointmentId,
+        appointmentId: session.appointmentId,
+        facilityId: session.facilityId,
+        status: AppointmentStatus.IN_PROGRESS,
+        telemedicineSessionId: session.id,
+        sessionStatus: SessionStatus.LIVE,
+      });
+    }
 
     this.logger.log(`[TELEMEDICINE LIVE] Session #${id} is now LIVE`);
     return updated;
@@ -187,7 +257,7 @@ export class TelemedicineService {
   async endSession(id: string, dto: UpdateSessionStatusDto | undefined, user: any) {
     const session = await this.prisma.telemedicineSession.findUnique({
       where: { id },
-      include: { doctor: true, patient: true },
+      include: { doctor: { include: { user: true } }, patient: { include: { user: true } } },
     });
 
     if (!session) {
@@ -208,7 +278,34 @@ export class TelemedicineService {
         durationMinutes,
         notes: dto?.notes || session.notes,
       },
+      include: {
+        appointment: { include: { invoices: true } },
+      },
     });
+
+    // Mark linked appointment COMPLETED with completedAt without altering Invoice.paymentStatus (PAID stays PAID)
+    if (session.appointmentId) {
+      await this.prisma.appointment
+        .update({
+          where: { id: session.appointmentId },
+          data: {
+            status: AppointmentStatus.COMPLETED,
+            completedAt: now,
+          },
+        })
+        .catch(() => null);
+    }
+
+    if (this.clinicalEventBus && session.appointmentId) {
+      this.clinicalEventBus.emit('appointment.updated', {
+        id: session.appointmentId,
+        appointmentId: session.appointmentId,
+        facilityId: session.facilityId,
+        status: AppointmentStatus.COMPLETED,
+        telemedicineSessionId: session.id,
+        sessionStatus: SessionStatus.COMPLETED,
+      });
+    }
 
     this.logger.log(`[TELEMEDICINE COMPLETED] Session #${id} ended (${durationMinutes} mins)`);
     return updated;
@@ -233,8 +330,22 @@ export class TelemedicineService {
       where,
       include: {
         patient: { include: { user: { select: { firstName: true, lastName: true } } } },
-        doctor: { include: { user: { select: { firstName: true, lastName: true } } } },
+        doctor: { include: { user: { select: { firstName: true, lastName: true } }, specialty: { select: { name: true } } } },
         facility: { select: { id: true, name: true, code: true } },
+        appointment: {
+          include: {
+            invoices: {
+              select: {
+                id: true,
+                invoiceNumber: true,
+                paymentStatus: true,
+                totalAmount: true,
+                paidAmount: true,
+                updatedAt: true,
+              },
+            },
+          },
+        },
       },
       orderBy: { scheduledStartTime: 'desc' },
     });

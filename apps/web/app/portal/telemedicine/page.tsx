@@ -18,6 +18,12 @@ interface TelemedSession {
     user?: { firstName: string; lastName: string };
   };
   facility?: { name: string };
+  appointment?: {
+    id: string;
+    appointmentNumber?: string;
+    status?: string;
+    invoices?: Array<{ paymentStatus: string; totalAmount?: number }>;
+  };
 }
 
 export default function PatientTelemedicinePage() {
@@ -213,17 +219,23 @@ export default function PatientTelemedicinePage() {
                       ? `Dr. ${s.doctor.user.firstName} ${s.doctor.user.lastName}`
                       : 'Attending Physician';
                     const isClosed = s.status === 'COMPLETED' || s.status === 'CANCELLED';
+                    const isPaid = Boolean(s.appointment?.invoices?.some((inv) => inv.paymentStatus === 'PAID'));
                     return (
                       <div
                         key={s.id}
                         className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                       >
                         <div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="text-sm font-bold">{docName}</span>
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800">
                               {s.status}
                             </span>
+                            {isPaid && (
+                              <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                {s.status === 'COMPLETED' ? 'Payment Completed · Consultation Completed' : 'Payment Completed'}
+                              </span>
+                            )}
                           </div>
                           <p className="text-xs text-slate-500 mt-0.5">
                             {s.facility?.name || 'MediNexa Hospital'} • Room {s.roomName}
@@ -240,7 +252,7 @@ export default function PatientTelemedicinePage() {
                           onClick={() => handleJoinSession(s)}
                           icon={<Video className="w-4 h-4" />}
                         >
-                          {isClosed ? s.status : joining ? 'Joining...' : 'Join Video Call'}
+                          {isClosed ? s.status : joining ? 'Joining...' : 'Join Consultation'}
                         </Button>
                       </div>
                     );

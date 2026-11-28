@@ -1,7 +1,9 @@
-import { Injectable, BadRequestException, NotFoundException, ForbiddenException, Logger } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException, ForbiddenException, Logger, Optional } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
-import { PaymentStatus, InvoiceStatus, PaymentMethod } from '@prisma/client';
+import { NotificationService } from '../notification/notification.service';
+import { ClinicalEventBusService } from '../common/events/clinical-event-bus.service';
+import { PaymentStatus, InvoiceStatus, PaymentMethod, AppointmentStatus, SessionStatus } from '@prisma/client';
 import { RoleCode } from '@medinexa/types';
 
 export interface CreateOrderDto {
@@ -129,7 +131,11 @@ export class PaymentService {
     return secret || 'secret_medinexa_test_2026';
   }
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly notificationService?: NotificationService,
+    @Optional() private readonly clinicalEventBus?: ClinicalEventBusService,
+  ) {}
 
   /**
    * 1. Create a Payment Order (with non-production Demo Mode Support)
@@ -453,7 +459,91 @@ export class PaymentService {
         ? PaymentMethod.NET_BANKING
         : PaymentMethod.UPI;
 
-    const { invoice, transaction } = await this.prisma.$transaction(async (tx) => {
+    const resolvedEntityId = pendingOrder?.entityId || dto.entityId;
+    const isConsultationContext = dto.context === 'APPOINTMENT' || dto.context === 'CONSULTATION';
+
+    const { invoice, transaction, appointment, telemedSession } = await this.prisma.$transaction(async (tx) => {
+      let linkedAppointment: any = null;
+      let linkedTelemedSession: any = null;
+
+      if (isConsultationContext && resolvedEntityId && (tx as any).appointment?.findUnique) {
+        linkedAppointment = await (tx as any).appointment.findUnique({
+          where: { id: resolvedEntityId },
+          include: {
+            doctor: { include: { user: true } },
+            patient: { include: { user: true } },
+            facility: true,
+            telemedicineSession: true,
+          },
+        });
+
+        if (linkedAppointment) {
+          if (linkedAppointment.patientId !== resolvedPatientId) {
+            throw new ForbiddenException('Access denied: Appointment does not belong to the paying patient.');
+          }
+
+          if (linkedAppointment.status === AppointmentStatus.REQUESTED) {
+            linkedAppointment = await (tx as any).appointment.update({
+              where: { id: linkedAppointment.id },
+              data: { status: AppointmentStatus.CONFIRMED },
+              include: {
+                doctor: { include: { user: true } },
+                patient: { include: { user: true } },
+                facility: true,
+                telemedicineSession: true,
+              },
+            });
+          }
+
+          // Persist canonical Invoice linked to Appointment so paymentStatus=PAID is preserved across lifecycle
+          if ((tx as any).invoice?.create) {
+            await (tx as any).invoice.create({
+              data: {
+                invoiceNumber: `${invoiceNumber}-APT`,
+                patientId: resolvedPatientId,
+                appointmentId: linkedAppointment.id,
+                facilityId: linkedAppointment.facilityId || facility.id,
+                subtotal: taxableAmount,
+                taxAmount: gstAmount,
+                discountAmount: 0,
+                totalAmount: effectiveAmount,
+                netAmount: effectiveAmount,
+                paidAmount: effectiveAmount,
+                balanceAmount: 0,
+                paymentStatus: PaymentStatus.PAID,
+                invoiceStatus: InvoiceStatus.PAID,
+                status: InvoiceStatus.PAID,
+              },
+            }).catch(() => null);
+          }
+
+          // Auto-provision TelemedicineSession for TELEMEDICINE appointments if missing
+          if (
+            linkedAppointment.type === 'TELEMEDICINE' &&
+            !linkedAppointment.telemedicineSession &&
+            (tx as any).telemedicineSession?.create
+          ) {
+            const roomCode = crypto.randomBytes(4).toString('hex');
+            const roomTok = crypto.randomBytes(12).toString('hex');
+            linkedTelemedSession = await (tx as any).telemedicineSession.create({
+              data: {
+                appointmentId: linkedAppointment.id,
+                facilityId: linkedAppointment.facilityId || facility.id,
+                patientId: linkedAppointment.patientId,
+                doctorId: linkedAppointment.doctorId,
+                roomName: `telemed-room-${roomCode}`,
+                roomToken: `token-rtc-${roomTok}`,
+                status: SessionStatus.SCHEDULED,
+                scheduledStartTime: linkedAppointment.appointmentDate || new Date(),
+                notes: linkedAppointment.reason || 'Paid Telemedicine Video Consultation',
+              },
+            }).catch(() => null);
+          } else {
+            linkedTelemedSession = linkedAppointment.telemedicineSession || null;
+          }
+        }
+      }
+
       const createdInvoice = await tx.billingInvoice.create({
         data: {
           invoiceNumber,
@@ -494,11 +584,90 @@ export class PaymentService {
         },
       });
 
-      return { invoice: createdInvoice, transaction: createdTransaction };
+      return {
+        invoice: createdInvoice,
+        transaction: createdTransaction,
+        appointment: linkedAppointment,
+        telemedSession: linkedTelemedSession,
+      };
     });
 
     if (pendingOrder && dto.razorpayOrderId) {
       this.pendingOrders.delete(dto.razorpayOrderId);
+    }
+
+    // Idempotent Doctor & Patient Payment Notifications + Real-Time Event Sync
+    if (appointment && this.notificationService) {
+      const patientName = appointment.patient?.user
+        ? `${appointment.patient.user.firstName} ${appointment.patient.user.lastName}`.trim()
+        : `${patient.user?.firstName || 'Patient'} ${patient.user?.lastName || ''}`.trim();
+      const apptDateStr = appointment.appointmentDate
+        ? new Date(appointment.appointmentDate).toISOString().split('T')[0]
+        : 'Scheduled Date';
+      const apptTimeStr = appointment.startTime || 'Scheduled Time';
+      const doctorUserId = appointment.doctor?.userId || appointment.doctor?.user?.id;
+
+      if (doctorUserId) {
+        const existingDocNotif = await (this.prisma as any).notification?.findFirst?.({
+          where: {
+            userId: doctorUserId,
+            entityType: 'Appointment',
+            entityId: appointment.id,
+            title: 'Consultation Payment Received',
+          },
+        }).catch(() => null);
+
+        if (!existingDocNotif) {
+          await this.notificationService
+            .createNotification({
+              userId: doctorUserId,
+              type: 'BILLING' as any,
+              title: 'Consultation Payment Received',
+              message: `Payment has been successfully completed for your upcoming ${appointment.type === 'TELEMEDICINE' ? 'telemedicine ' : ''}consultation with ${patientName} (${appointment.appointmentNumber}) on ${apptDateStr} at ${apptTimeStr}. Amount: ₹${effectiveAmount} INR. Status: Payment Completed.`,
+              entityType: 'Appointment',
+              entityId: appointment.id,
+            })
+            .catch((err) => this.logger.warn(`Failed to notify doctor of payment: ${err?.message}`));
+        }
+      }
+
+      const patientUserId = appointment.patient?.userId || patient.userId;
+      if (patientUserId) {
+        const existingPatNotif = await (this.prisma as any).notification?.findFirst?.({
+          where: {
+            userId: patientUserId,
+            entityType: 'Appointment',
+            entityId: appointment.id,
+            title: 'Payment Successful & Consultation Confirmed',
+          },
+        }).catch(() => null);
+
+        if (!existingPatNotif) {
+          await this.notificationService
+            .createNotification({
+              userId: patientUserId,
+              type: 'APPOINTMENT_CONFIRMED' as any,
+              title: 'Payment Successful & Consultation Confirmed',
+              message: `Your payment of ₹${effectiveAmount} INR for ${appointment.appointmentNumber} on ${apptDateStr} at ${apptTimeStr} is verified. Payment Completed.`,
+              entityType: 'Appointment',
+              entityId: appointment.id,
+            })
+            .catch((err) => this.logger.warn(`Failed to notify patient of payment: ${err?.message}`));
+        }
+      }
+    }
+
+    if (appointment && this.clinicalEventBus) {
+      this.clinicalEventBus.emit('appointment.updated', {
+        id: appointment.id,
+        appointmentId: appointment.id,
+        facilityId: appointment.facilityId || facility.id,
+        doctorId: appointment.doctorId,
+        patientId: appointment.patientId,
+        status: appointment.status,
+        paymentStatus: 'PAID',
+        telemedicineSessionId: telemedSession?.id || null,
+      });
     }
 
     this.logger.log(`✅ [PAYMENT SETTLED] ${isDemo ? '[DEMO MODE]' : ''} Invoice ${invoiceNumber} created and settled for ₹${effectiveAmount} [${effectiveTxnReference}]`);
@@ -514,7 +683,12 @@ export class PaymentService {
       razorpayPaymentId: effectiveTxnReference,
       razorpayOrderId: dto.razorpayOrderId,
       amount: effectiveAmount,
+      currency: 'INR',
       status: 'PAID',
+      paymentStatus: 'PAID',
+      appointmentId: appointment?.id || resolvedEntityId || null,
+      appointmentStatus: appointment?.status || null,
+      telemedicineSessionId: telemedSession?.id || null,
       message: `${isDemo ? '[DEMO SIMULATION] ' : ''}Payment of ₹${effectiveAmount} verified successfully. Invoice ${invoice.invoiceNumber} issued.`,
       taxBreakdown: {
         subtotal: taxableAmount,

@@ -3,7 +3,20 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { getApiBaseUrl } from '@/lib/api-config';
-import { Video, VideoOff, Mic, MicOff, PhoneOff, RefreshCw, AlertCircle, Wifi } from 'lucide-react';
+import {
+  Video,
+  VideoOff,
+  Mic,
+  MicOff,
+  PhoneOff,
+  RefreshCw,
+  AlertCircle,
+  Wifi,
+  Maximize2,
+  Minimize2,
+  Clock,
+  User,
+} from 'lucide-react';
 
 interface TelemedicineVideoRoomProps {
   sessionId: string;
@@ -13,7 +26,7 @@ interface TelemedicineVideoRoomProps {
   onEndCall?: () => void;
 }
 
-function getIceServers(): RTCIceServer[] {
+function getFallbackIceServers(): RTCIceServer[] {
   const configured = process.env.NEXT_PUBLIC_WEBRTC_ICE_SERVERS;
   if (configured) {
     try {
@@ -34,16 +47,28 @@ export function TelemedicineVideoRoom({
   remoteLabel,
   onEndCall,
 }: TelemedicineVideoRoomProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const socketRef = useRef<Socket | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
 
   const [isMicOn, setIsMicOn] = useState(true);
   const [isCamOn, setIsCamOn] = useState(true);
-  const [connectionState, setConnectionState] = useState<'initializing' | 'waiting' | 'connecting' | 'connected' | 'disconnected' | 'failed'>('initializing');
+  const [remoteMicOn, setRemoteMicOn] = useState(true);
+  const [remoteCamOn, setRemoteCamOn] = useState(true);
+  const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
+  const [activeDeviceIndex, setActiveDeviceIndex] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [confirmEndOpen, setConfirmEndOpen] = useState(false);
+  const [durationSeconds, setDurationSeconds] = useState(0);
+
+  const [connectionState, setConnectionState] = useState<
+    'initializing' | 'waiting' | 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'failed'
+  >('initializing');
   const [hasRemoteStream, setHasRemoteStream] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [retryCounter, setRetryCounter] = useState(0);
@@ -68,9 +93,26 @@ export function TelemedicineVideoRoom({
         localStreamRef.current = null;
       }
     } catch {}
+    remoteStreamRef.current = null;
     pendingIceRef.current = [];
     setHasRemoteStream(false);
   }, [sessionId]);
+
+  useEffect(() => {
+    if (connectionState !== 'connected') return;
+    const timer = setInterval(() => {
+      setDurationSeconds((s) => s + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [connectionState]);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -79,6 +121,7 @@ export function TelemedicineVideoRoom({
       cleanupRtc();
       setMediaError(null);
       setConnectionState('initializing');
+      setDurationSeconds(0);
 
       const token =
         typeof window !== 'undefined'
@@ -97,13 +140,30 @@ export function TelemedicineVideoRoom({
         return;
       }
 
+      const apiUrl = getApiBaseUrl();
+      let iceServers = getFallbackIceServers();
+      try {
+        const iceRes = await fetch(`${apiUrl}/telemedicine/ice-servers`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (iceRes.ok) {
+          const iceData = await iceRes.json();
+          if (Array.isArray(iceData?.iceServers) && iceData.iceServers.length > 0) {
+            iceServers = iceData.iceServers;
+          }
+        }
+      } catch {}
+
       let stream: MediaStream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        setIsCamOn(true);
+        setIsMicOn(true);
       } catch (err: any) {
         try {
           stream = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
           setIsCamOn(false);
+          setIsMicOn(true);
           setMediaError('Camera permission denied or unavailable. Joined with audio only.');
         } catch {
           setMediaError(
@@ -121,36 +181,49 @@ export function TelemedicineVideoRoom({
         return;
       }
 
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        setVideoDevices(devices.filter((d) => d.kind === 'videoinput'));
+      } catch {}
+
       localStreamRef.current = stream;
       if (localVideoRef.current) {
         localVideoRef.current.srcObject = stream;
+        localVideoRef.current.play().catch(() => {});
       }
 
-      const pc = new RTCPeerConnection({ iceServers: getIceServers() });
+      const pc = new RTCPeerConnection({ iceServers });
       pcRef.current = pc;
+      remoteStreamRef.current = new MediaStream();
 
       stream.getTracks().forEach((track) => {
         pc.addTrack(track, stream);
       });
 
       pc.ontrack = (event) => {
-        const [remoteStream] = event.streams;
-        if (remoteStream && remoteVideoRef.current) {
-          remoteVideoRef.current.srcObject = remoteStream;
+        const targetStream = remoteStreamRef.current || new MediaStream();
+        remoteStreamRef.current = targetStream;
+
+        if (event.streams && event.streams[0]) {
+          event.streams[0].getTracks().forEach((track) => {
+            if (!targetStream.getTracks().some((t) => t.id === track.id)) {
+              targetStream.addTrack(track);
+            }
+          });
+        } else if (event.track) {
+          if (!targetStream.getTracks().some((t) => t.id === event.track.id)) {
+            targetStream.addTrack(event.track);
+          }
+        }
+
+        if (remoteVideoRef.current) {
+          remoteVideoRef.current.srcObject = targetStream;
+          remoteVideoRef.current.play().catch(() => {});
           setHasRemoteStream(true);
           setConnectionState('connected');
         }
       };
 
-      pc.onconnectionstatechange = () => {
-        const st = pc.connectionState;
-        if (st === 'connected') setConnectionState('connected');
-        else if (st === 'connecting') setConnectionState('connecting');
-        else if (st === 'disconnected') setConnectionState('disconnected');
-        else if (st === 'failed') setConnectionState('failed');
-      };
-
-      const apiUrl = getApiBaseUrl();
       const wsUrl = apiUrl.replace(/\/api\/v1$/, '');
       const socket = io(`${wsUrl}/events`, {
         auth: { token },
@@ -158,6 +231,31 @@ export function TelemedicineVideoRoom({
         reconnectionAttempts: 5,
       });
       socketRef.current = socket;
+
+      const createAndSendOffer = async (iceRestart = false) => {
+        if (pc.signalingState !== 'stable' && !iceRestart) return;
+        try {
+          setConnectionState(iceRestart ? 'reconnecting' : 'connecting');
+          const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
+          await pc.setLocalDescription(offer);
+          socket.emit('telemed:offer', { sessionId, sdp: offer });
+        } catch {}
+      };
+
+      pc.onconnectionstatechange = () => {
+        const st = pc.connectionState;
+        if (st === 'connected') setConnectionState('connected');
+        else if (st === 'connecting') setConnectionState('connecting');
+        else if (st === 'disconnected') {
+          setConnectionState('reconnecting');
+          if (localRole === 'DOCTOR') {
+            createAndSendOffer(true);
+          }
+        } else if (st === 'failed') {
+          setConnectionState('failed');
+          setMediaError('Peer-to-peer connection lost. Click Retry to reconnect.');
+        }
+      };
 
       pc.onicecandidate = (event) => {
         if (event.candidate) {
@@ -187,15 +285,23 @@ export function TelemedicineVideoRoom({
         setConnectionState('failed');
       });
 
+      // Handles the case where Patient joined BEFORE Doctor
+      socket.on('telemed:room-peers', async (payload: { peers?: Array<{ userId?: string; role?: string }> }) => {
+        if (localRole === 'DOCTOR' && Array.isArray(payload?.peers) && payload.peers.length > 0) {
+          await createAndSendOffer(false);
+        }
+      });
+
+      // Handles the case where Doctor joined BEFORE Patient
       socket.on('telemed:peer-joined', async () => {
         if (localRole === 'DOCTOR') {
-          try {
-            setConnectionState('connecting');
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            socket.emit('telemed:offer', { sessionId, sdp: offer });
-          } catch {}
+          await createAndSendOffer(false);
         }
+        socket.emit('telemed:media-state', {
+          sessionId,
+          isMicOn: localStreamRef.current?.getAudioTracks().some((t) => t.enabled) ?? true,
+          isCamOn: localStreamRef.current?.getVideoTracks().some((t) => t.enabled) ?? true,
+        });
       });
 
       socket.on('telemed:offer', async (payload: { sdp: RTCSessionDescriptionInit }) => {
@@ -227,12 +333,24 @@ export function TelemedicineVideoRoom({
         }
       });
 
+      socket.on('telemed:media-state', (payload: { isMicOn?: boolean; isCamOn?: boolean }) => {
+        if (typeof payload?.isMicOn === 'boolean') setRemoteMicOn(payload.isMicOn);
+        if (typeof payload?.isCamOn === 'boolean') setRemoteCamOn(payload.isCamOn);
+      });
+
       socket.on('telemed:peer-left', () => {
         setHasRemoteStream(false);
         setConnectionState('waiting');
         if (remoteVideoRef.current) {
           remoteVideoRef.current.srcObject = null;
         }
+        remoteStreamRef.current = new MediaStream();
+      });
+
+      socket.on('telemed:call-ended', () => {
+        setHasRemoteStream(false);
+        setConnectionState('disconnected');
+        setMediaError(`${remoteLabel} ended the consultation session.`);
       });
     };
 
@@ -241,7 +359,15 @@ export function TelemedicineVideoRoom({
       cancelled = true;
       cleanupRtc();
     };
-  }, [sessionId, localRole, retryCounter, cleanupRtc]);
+  }, [sessionId, localRole, remoteLabel, retryCounter, cleanupRtc]);
+
+  const emitMediaState = (nextMic: boolean, nextCam: boolean) => {
+    socketRef.current?.emit('telemed:media-state', {
+      sessionId,
+      isMicOn: nextMic,
+      isCamOn: nextCam,
+    });
+  };
 
   const toggleMic = () => {
     const next = !isMicOn;
@@ -249,6 +375,7 @@ export function TelemedicineVideoRoom({
       t.enabled = next;
     });
     setIsMicOn(next);
+    emitMediaState(next, isCamOn);
   };
 
   const toggleCam = () => {
@@ -257,65 +384,171 @@ export function TelemedicineVideoRoom({
       t.enabled = next;
     });
     setIsCamOn(next);
+    emitMediaState(isMicOn, next);
+  };
+
+  const handleSwitchCamera = async () => {
+    if (videoDevices.length < 2 || !localStreamRef.current) return;
+    const nextIndex = (activeDeviceIndex + 1) % videoDevices.length;
+    const targetDevice = videoDevices[nextIndex];
+    try {
+      const newStream = await navigator.mediaDevices.getUserMedia({
+        video: { deviceId: { exact: targetDevice.deviceId } },
+        audio: false,
+      });
+      const newVideoTrack = newStream.getVideoTracks()[0];
+      if (!newVideoTrack) return;
+
+      const sender = pcRef.current?.getSenders().find((s) => s.track?.kind === 'video');
+      if (sender) {
+        await sender.replaceTrack(newVideoTrack);
+      }
+
+      const oldTracks = localStreamRef.current.getVideoTracks();
+      oldTracks.forEach((t) => {
+        localStreamRef.current?.removeTrack(t);
+        t.stop();
+      });
+      newVideoTrack.enabled = isCamOn;
+      localStreamRef.current.addTrack(newVideoTrack);
+
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = localStreamRef.current;
+        localVideoRef.current.play().catch(() => {});
+      }
+      setActiveDeviceIndex(nextIndex);
+    } catch {
+      setMediaError('Unable to switch camera. Please verify browser camera permissions.');
+    }
+  };
+
+  const handleToggleFullscreen = async () => {
+    if (!containerRef.current) return;
+    try {
+      if (!document.fullscreenElement) {
+        await containerRef.current.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {}
+  };
+
+  const executeEndCall = () => {
+    socketRef.current?.emit('telemed:call-ended', { sessionId, endedBy: localRole });
+    cleanupRtc();
+    setConfirmEndOpen(false);
+    onEndCall?.();
+  };
+
+  const formatDuration = (sec: number) => {
+    const mins = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${mins.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
   return (
-    <div className="space-y-4">
+    <div ref={containerRef} className="space-y-4">
       <div className="relative aspect-video rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden flex items-center justify-center">
         <video
           ref={remoteVideoRef}
           autoPlay
           playsInline
-          className={`w-full h-full object-cover ${hasRemoteStream ? 'block' : 'hidden'}`}
+          className={`w-full h-full object-cover ${hasRemoteStream && remoteCamOn ? 'block' : 'hidden'}`}
         />
 
-        {!hasRemoteStream && (
-          <div className="text-center px-6 space-y-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-800 text-xs font-semibold text-slate-300">
-              <Wifi className="w-3.5 h-3.5 text-sky-400" />
-              <span>
-                {connectionState === 'failed'
-                  ? 'Connection failed'
-                  : connectionState === 'connecting'
-                    ? `Connecting to ${remoteLabel}...`
-                    : `Waiting for ${remoteLabel} to join...`}
-              </span>
-            </div>
-            <p className="text-xs text-slate-400">
-              Live remote camera video will appear automatically once {remoteLabel} connects.
-            </p>
+        {(!hasRemoteStream || !remoteCamOn) && (
+          <div className="text-center px-6 space-y-3">
+            {hasRemoteStream && !remoteCamOn ? (
+              <div className="flex flex-col items-center gap-2">
+                <div className="w-16 h-16 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300">
+                  <VideoOff className="w-7 h-7" />
+                </div>
+                <p className="text-sm font-bold text-white">{remoteLabel}</p>
+                <p className="text-xs text-slate-400">Camera is turned off</p>
+              </div>
+            ) : (
+              <>
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-800 text-xs font-semibold text-slate-300">
+                  <Wifi className="w-3.5 h-3.5 text-sky-400" />
+                  <span>
+                    {connectionState === 'failed'
+                      ? 'Connection failed'
+                      : connectionState === 'connecting' || connectionState === 'reconnecting'
+                        ? `Connecting to ${remoteLabel}...`
+                        : `Waiting for ${remoteLabel} to join...`}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400">
+                  Live remote camera video will appear automatically once {remoteLabel} connects.
+                </p>
+              </>
+            )}
           </div>
         )}
 
+        {/* Top-Left Status & Duration Pill */}
+        <div className="absolute top-3 left-3 flex items-center gap-2">
+          <div className="px-3 py-1 rounded-full bg-slate-950/80 border border-slate-800 text-[11px] font-bold text-white flex items-center gap-1.5">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                connectionState === 'connected'
+                  ? 'bg-emerald-500'
+                  : connectionState === 'failed'
+                    ? 'bg-rose-500'
+                    : 'bg-amber-400 animate-pulse'
+              }`}
+            />
+            <span>
+              {connectionState === 'connected'
+                ? `Connected (${remoteLabel})`
+                : connectionState.toUpperCase()}
+            </span>
+          </div>
+
+          {connectionState === 'connected' && (
+            <div className="px-2.5 py-1 rounded-full bg-slate-950/80 border border-slate-800 text-[11px] font-mono font-bold text-emerald-300 flex items-center gap-1">
+              <Clock className="w-3 h-3" />
+              <span>{formatDuration(durationSeconds)}</span>
+            </div>
+          )}
+
+          {hasRemoteStream && !remoteMicOn && (
+            <div className="px-2.5 py-1 rounded-full bg-rose-950/90 border border-rose-700 text-[11px] font-bold text-rose-200 flex items-center gap-1">
+              <MicOff className="w-3 h-3" />
+              <span>{remoteLabel} Muted</span>
+            </div>
+          )}
+        </div>
+
+        {/* Fullscreen Button */}
+        <button
+          type="button"
+          onClick={handleToggleFullscreen}
+          title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+          aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+          className="absolute top-3 right-3 p-2 rounded-xl bg-slate-950/80 hover:bg-slate-800 border border-slate-800 text-white cursor-pointer transition"
+        >
+          {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+        </button>
+
         {/* Local Camera Self-View */}
-        <div className="absolute bottom-4 right-4 w-40 sm:w-52 aspect-video rounded-xl bg-slate-800 border-2 border-slate-700 overflow-hidden shadow-xl">
+        <div className="absolute bottom-4 right-4 w-36 sm:w-52 aspect-video rounded-xl bg-slate-800 border-2 border-slate-700 overflow-hidden shadow-xl flex items-center justify-center">
           <video
             ref={localVideoRef}
             autoPlay
             muted
             playsInline
-            className="w-full h-full object-cover"
+            className={`w-full h-full object-cover ${isCamOn ? 'block' : 'hidden'}`}
           />
-          <span className="absolute bottom-1.5 left-2 px-2 py-0.5 rounded bg-slate-950/75 text-[10px] font-bold text-white">
-            {localLabel} {!isCamOn ? '(Cam Off)' : ''}
-          </span>
-        </div>
-
-        {/* Status Pill */}
-        <div className="absolute top-3 left-3 px-3 py-1 rounded-full bg-slate-950/80 border border-slate-800 text-[11px] font-bold text-white flex items-center gap-1.5">
-          <span
-            className={`w-2 h-2 rounded-full ${
-              connectionState === 'connected'
-                ? 'bg-emerald-500'
-                : connectionState === 'failed'
-                  ? 'bg-rose-500'
-                  : 'bg-amber-400 animate-pulse'
-            }`}
-          />
-          <span>
-            {connectionState === 'connected'
-              ? `Connected (${remoteLabel})`
-              : connectionState.toUpperCase()}
+          {!isCamOn && (
+            <div className="flex flex-col items-center gap-1 text-slate-400">
+              <User className="w-5 h-5" />
+              <span className="text-[10px] font-bold">Camera Off</span>
+            </div>
+          )}
+          <span className="absolute bottom-1.5 left-2 px-2 py-0.5 rounded bg-slate-950/75 text-[10px] font-bold text-white flex items-center gap-1">
+            {!isMicOn && <MicOff className="w-2.5 h-2.5 text-rose-400" />}
+            <span>{localLabel}</span>
           </span>
         </div>
       </div>
@@ -336,12 +569,15 @@ export function TelemedicineVideoRoom({
         </div>
       )}
 
-      <div className="flex items-center justify-center gap-3">
+      {/* Control Bar */}
+      <div className="flex flex-wrap items-center justify-center gap-3">
         <button
           type="button"
           onClick={toggleMic}
-          className={`p-3 rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer transition ${
-            isMicOn ? 'bg-slate-800 hover:bg-slate-700 text-white' : 'bg-rose-600 text-white'
+          title={isMicOn ? 'Mute Microphone' : 'Unmute Microphone'}
+          aria-label={isMicOn ? 'Mute' : 'Unmute'}
+          className={`px-4 py-3 rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer transition ${
+            isMicOn ? 'bg-slate-800 hover:bg-slate-700 text-white' : 'bg-rose-600 hover:bg-rose-700 text-white'
           }`}
         >
           {isMicOn ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
@@ -351,29 +587,72 @@ export function TelemedicineVideoRoom({
         <button
           type="button"
           onClick={toggleCam}
-          className={`p-3 rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer transition ${
-            isCamOn ? 'bg-slate-800 hover:bg-slate-700 text-white' : 'bg-rose-600 text-white'
+          title={isCamOn ? 'Turn Camera Off' : 'Turn Camera On'}
+          aria-label={isCamOn ? 'Turn Camera Off' : 'Turn Camera On'}
+          className={`px-4 py-3 rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer transition ${
+            isCamOn ? 'bg-slate-800 hover:bg-slate-700 text-white' : 'bg-rose-600 hover:bg-rose-700 text-white'
           }`}
         >
           {isCamOn ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
-          <span>{isCamOn ? 'Stop Video' : 'Start Video'}</span>
+          <span>{isCamOn ? 'Turn Camera Off' : 'Turn Camera On'}</span>
         </button>
+
+        {videoDevices.length > 1 && (
+          <button
+            type="button"
+            onClick={handleSwitchCamera}
+            title="Switch Camera"
+            aria-label="Switch Camera"
+            className="px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition"
+          >
+            <RefreshCw className="w-4 h-4" />
+            <span>Switch Camera</span>
+          </button>
+        )}
 
         {onEndCall && (
           <button
             type="button"
             onClick={() => {
-              cleanupRtc();
-              onEndCall();
+              if (localRole === 'DOCTOR') {
+                setConfirmEndOpen(true);
+              } else {
+                executeEndCall();
+              }
             }}
+            title={localRole === 'DOCTOR' ? 'End Call' : 'Leave Consultation'}
+            aria-label={localRole === 'DOCTOR' ? 'End Call' : 'Leave Consultation'}
             className="px-4 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition"
           >
             <PhoneOff className="w-4 h-4" />
-            <span>End Call</span>
+            <span>{localRole === 'DOCTOR' ? 'End Call' : 'Leave Consultation'}</span>
           </button>
         )}
       </div>
+
+      {confirmEndOpen && (
+        <div className="p-4 rounded-2xl bg-slate-900 border border-rose-500/40 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs font-semibold text-slate-200">
+            End and finalize this video consultation for both participants?
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirmEndOpen(false)}
+              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={executeEndCall}
+              className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-xs font-bold text-white cursor-pointer"
+            >
+              Confirm End Call
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
-

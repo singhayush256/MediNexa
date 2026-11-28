@@ -462,17 +462,66 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
     }
 
     const room = `telemed_${data.sessionId}`;
+    const userId = user.sub || user.id;
+    const role = (user.roleCode || user.role?.code || user.role || '').toUpperCase();
+
+    // Inspect existing peers BEFORE joining so join-order never stalls WebRTC offer creation
+    const existingPeers: Array<{ userId?: string; role?: string }> = [];
+    try {
+      const socketsInRoom = await this.server.in(room).fetchSockets();
+      for (const s of socketsInRoom) {
+        if (s.id !== client.id) {
+          existingPeers.push({
+            userId: (s as any).telemedUserId,
+            role: (s as any).telemedRole,
+          });
+        }
+      }
+    } catch {}
+
     client.join(room);
     const rooms: Set<string> = (client as any).telemedRooms || new Set<string>();
     rooms.add(data.sessionId);
     (client as any).telemedRooms = rooms;
+    (client as any).telemedUserId = userId;
+    (client as any).telemedRole = role;
 
-    const userId = user.sub || user.id;
-    const role = (user.roleCode || user.role?.code || user.role || '').toUpperCase();
+    client.emit('telemed:room-peers', {
+      sessionId: data.sessionId,
+      peers: existingPeers,
+    });
+
     client.to(room).emit('telemed:peer-joined', {
       sessionId: data.sessionId,
       userId,
       role,
+    });
+  }
+
+  @SubscribeMessage('telemed:media-state')
+  handleTelemedMediaState(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { sessionId: string; isMicOn: boolean; isCamOn: boolean },
+  ) {
+    const rooms: Set<string> | undefined = (client as any).telemedRooms;
+    if (!data?.sessionId || !rooms?.has(data.sessionId)) return;
+    client.to(`telemed_${data.sessionId}`).emit('telemed:media-state', {
+      sessionId: data.sessionId,
+      isMicOn: data.isMicOn,
+      isCamOn: data.isCamOn,
+    });
+  }
+
+  @SubscribeMessage('telemed:call-ended')
+  handleTelemedCallEnded(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { sessionId: string; endedBy?: string },
+  ) {
+    const rooms: Set<string> | undefined = (client as any).telemedRooms;
+    if (!data?.sessionId || !rooms?.has(data.sessionId)) return;
+    client.to(`telemed_${data.sessionId}`).emit('telemed:call-ended', {
+      sessionId: data.sessionId,
+      endedBy: data.endedBy || (client as any).telemedRole || 'PARTICIPANT',
     });
   }
 
