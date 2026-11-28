@@ -80,14 +80,14 @@ export class BedController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN, RoleCode.MANAGER, RoleCode.WARD_MANAGER, RoleCode.RECEPTIONIST, RoleCode.NURSE, RoleCode.DOCTOR)
+  @Roles(RoleCode.HOSPITAL_ADMIN, RoleCode.MANAGER, RoleCode.WARD_MANAGER)
   @Post()
   async createBed(@Body() dto: CreateBedDto, @Request() req: any) {
     return this.bedService.createBed(dto, req.user);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN, RoleCode.MANAGER, RoleCode.WARD_MANAGER, RoleCode.RECEPTIONIST, RoleCode.NURSE, RoleCode.DOCTOR)
+  @Roles(RoleCode.HOSPITAL_ADMIN, RoleCode.MANAGER, RoleCode.WARD_MANAGER)
   @Patch(':id')
   async updateBed(
     @Param('id') id: string,

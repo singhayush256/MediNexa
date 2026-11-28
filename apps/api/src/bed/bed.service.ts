@@ -26,6 +26,113 @@ export class BedService {
     private readonly bedGateway: BedGateway,
   ) {}
 
+  private normalizeRole(requestingUser: any): string {
+    return (
+      requestingUser?.roleCode ||
+      requestingUser?.role?.code ||
+      requestingUser?.role ||
+      ''
+    )
+      .toString()
+      .toUpperCase();
+  }
+
+  /**
+   * Enforces the backend role-permission matrix for every Live Bed operation:
+   * - Demo accounts are strictly read-only.
+   * - Patients/Guardians cannot mutate inventory or assignments.
+   * - Managers require explicit, non-revoked delegated permissions.
+   * - Super Admin cannot directly mutate individual patient bed assignments.
+   */
+  private async assertBedPermission(
+    operation:
+      | 'BED_REGISTER'
+      | 'BED_EDIT'
+      | 'BED_RESERVE'
+      | 'BED_ASSIGN'
+      | 'BED_TRANSFER'
+      | 'BED_RELEASE'
+      | 'BED_CLEAN'
+      | 'BED_MAINTENANCE'
+      | 'BED_MAINTENANCE_RESTORE'
+      | 'BED_STATUS_DIRECT',
+    facilityId: string,
+    requestingUser: any,
+  ): Promise<void> {
+    if (!requestingUser) {
+      throw new ForbiddenException('Authentication required for bed operations.');
+    }
+    if (requestingUser.isDemo === true) {
+      throw new ForbiddenException('Demo accounts are read-only and cannot modify live bed inventory or assignments.');
+    }
+
+    const role = this.normalizeRole(requestingUser);
+    if (!role || role === RoleCode.PATIENT || role === 'GUARDIAN') {
+      throw new ForbiddenException('Patients cannot modify hospital bed inventory or assignments.');
+    }
+
+    const allowedRolesByOp: Record<string, string[]> = {
+      BED_REGISTER: [RoleCode.HOSPITAL_ADMIN, RoleCode.MANAGER, RoleCode.WARD_MANAGER],
+      BED_EDIT: [RoleCode.HOSPITAL_ADMIN, RoleCode.MANAGER, RoleCode.WARD_MANAGER],
+      BED_RESERVE: [RoleCode.HOSPITAL_ADMIN, RoleCode.RECEPTIONIST, RoleCode.DOCTOR, RoleCode.NURSE, RoleCode.MANAGER, RoleCode.WARD_MANAGER],
+      BED_ASSIGN: [RoleCode.HOSPITAL_ADMIN, RoleCode.RECEPTIONIST, RoleCode.NURSE, RoleCode.DOCTOR, RoleCode.MANAGER, RoleCode.WARD_MANAGER],
+      BED_TRANSFER: [RoleCode.HOSPITAL_ADMIN, RoleCode.DOCTOR, RoleCode.NURSE, RoleCode.RECEPTIONIST, RoleCode.MANAGER, RoleCode.WARD_MANAGER],
+      BED_RELEASE: [RoleCode.HOSPITAL_ADMIN, RoleCode.NURSE, RoleCode.DOCTOR, RoleCode.RECEPTIONIST, RoleCode.MANAGER, RoleCode.WARD_MANAGER],
+      BED_CLEAN: [RoleCode.HOSPITAL_ADMIN, RoleCode.NURSE, 'HOUSEKEEPING', 'CLEANING_STAFF', RoleCode.MANAGER, RoleCode.WARD_MANAGER],
+      BED_MAINTENANCE: [RoleCode.HOSPITAL_ADMIN, RoleCode.NURSE, 'HOUSEKEEPING', 'CLEANING_STAFF', 'MAINTENANCE', RoleCode.MANAGER, RoleCode.WARD_MANAGER],
+      BED_MAINTENANCE_RESTORE: [RoleCode.HOSPITAL_ADMIN, 'MAINTENANCE', RoleCode.MANAGER, RoleCode.WARD_MANAGER],
+      BED_STATUS_DIRECT: [RoleCode.HOSPITAL_ADMIN, RoleCode.NURSE, RoleCode.RECEPTIONIST, RoleCode.DOCTOR, RoleCode.MANAGER, RoleCode.WARD_MANAGER],
+    };
+
+    const allowed = allowedRolesByOp[operation] || [];
+    if (!allowed.includes(role)) {
+      throw new ForbiddenException(`Role '${role}' is not authorized to perform '${operation}'.`);
+    }
+
+    if (role === RoleCode.MANAGER || role === RoleCode.WARD_MANAGER) {
+      const tokenPerms: string[] = Array.isArray(requestingUser.permissions) ? requestingUser.permissions : [];
+      let hasPerm = tokenPerms.includes(operation);
+      if (!hasPerm && this.prisma?.managerPermission?.findFirst) {
+        const record = await this.prisma.managerPermission.findFirst({
+          where: {
+            managerId: requestingUser.id || requestingUser.sub,
+            facilityId,
+            permissionCode: operation,
+            granted: true,
+            revokedAt: null,
+          },
+        });
+        hasPerm = Boolean(record);
+      }
+      if (!hasPerm) {
+        throw new ForbiddenException(`Manager lacks explicit Hospital Admin permission '${operation}'.`);
+      }
+    }
+  }
+
+  private async recordBedAudit(
+    facilityId: string,
+    requestingUser: any,
+    action: string,
+    resource: string,
+    details: Record<string, any>,
+  ) {
+    try {
+      if (!this.prisma?.auditEvent?.create) return;
+      await this.prisma.auditEvent.create({
+        data: {
+          userId: requestingUser?.id || requestingUser?.sub || 'SYSTEM',
+          facilityId,
+          action,
+          resource,
+          details: JSON.stringify(details),
+        },
+      });
+    } catch {
+      // Non-fatal in isolated harnesses without full audit schema
+    }
+  }
+
   async getBeds(
     filters: {
       facilityId?: string;
@@ -191,6 +298,7 @@ export class BedService {
     }
 
     await this.wardService.validateFacilityAccess(room.ward.facilityId, requestingUser);
+    await this.assertBedPermission('BED_REGISTER', room.ward.facilityId, requestingUser);
 
     const existingBed = await this.prisma.bed.findUnique({
       where: {
@@ -226,6 +334,11 @@ export class BedService {
     });
 
     await this.syncFacilityBedCounts(room.ward.facilityId);
+    await this.recordBedAudit(room.ward.facilityId, requestingUser, 'BED_REGISTERED', `BED/${bed.id}`, {
+      bedNumber: bed.bedNumber,
+      bedType: bed.bedType,
+      wardId: bed.wardId,
+    });
 
     return bed;
   }
@@ -233,6 +346,7 @@ export class BedService {
   async updateBed(id: string, dto: UpdateBedDto, requestingUser: any) {
     const bed = await this.getBedById(id);
     await this.wardService.validateFacilityAccess(bed.facilityId, requestingUser);
+    await this.assertBedPermission('BED_EDIT', bed.facilityId, requestingUser);
 
     const updated = await this.prisma.bed.update({
       where: { id },
@@ -260,6 +374,7 @@ export class BedService {
   async reserveBed(bedId: string, dto: ReserveBedDto, requestingUser: any) {
     const bed = await this.getBedById(bedId);
     await this.wardService.validateFacilityAccess(bed.facilityId, requestingUser);
+    await this.assertBedPermission('BED_RESERVE', bed.facilityId, requestingUser);
 
     const patient = await this.prisma.patientProfile.findUnique({
       where: { id: dto.patientId },
@@ -337,6 +452,7 @@ export class BedService {
   async cancelReservation(bedId: string, reason: string | undefined, requestingUser: any) {
     const bed = await this.getBedById(bedId);
     await this.wardService.validateFacilityAccess(bed.facilityId, requestingUser);
+    await this.assertBedPermission('BED_RESERVE', bed.facilityId, requestingUser);
 
     const result = await this.prisma.$transaction(async (tx) => {
       const updated = await tx.bed.updateMany({
@@ -394,6 +510,7 @@ export class BedService {
   async assignBed(bedId: string, dto: AssignBedDto, requestingUser: any) {
     const bed = await this.getBedById(bedId);
     await this.wardService.validateFacilityAccess(bed.facilityId, requestingUser);
+    await this.assertBedPermission('BED_ASSIGN', bed.facilityId, requestingUser);
 
     const patient = await this.prisma.patientProfile.findUnique({
       where: { id: dto.patientId },
@@ -541,6 +658,7 @@ export class BedService {
   async releaseBed(bedId: string, dto: ReleaseBedDto, requestingUser: any) {
     const bed = await this.getBedById(bedId);
     await this.wardService.validateFacilityAccess(bed.facilityId, requestingUser);
+    await this.assertBedPermission('BED_RELEASE', bed.facilityId, requestingUser);
 
     const targetStatus = (dto.targetStatus as BedStatus) || BedStatus.AVAILABLE;
 
@@ -605,6 +723,21 @@ export class BedService {
   async cleanBed(bedId: string, dto: CleanBedDto, requestingUser: any) {
     const bed = await this.getBedById(bedId);
     await this.wardService.validateFacilityAccess(bed.facilityId, requestingUser);
+    await this.assertBedPermission('BED_CLEAN', bed.facilityId, requestingUser);
+
+    const activeAssignment = await this.prisma.bedAssignment.findFirst({
+      where: { bedId, status: AssignmentStatus.ACTIVE },
+    });
+    if (activeAssignment) {
+      throw new ConflictException(`Cannot complete cleaning while bed '${bed.bedNumber}' has an active patient assignment.`);
+    }
+
+    const activeReservation = await this.prisma.bedReservation.findFirst({
+      where: { bedId, status: ReservationStatus.ACTIVE },
+    });
+    if (activeReservation) {
+      throw new ConflictException(`Cannot complete cleaning while bed '${bed.bedNumber}' has an active conflicting reservation.`);
+    }
 
     const result = await this.prisma.$transaction(async (tx) => {
       const updated = await tx.bed.updateMany({
@@ -651,6 +784,7 @@ export class BedService {
   async setMaintenance(bedId: string, dto: MaintenanceBedDto, requestingUser: any) {
     const bed = await this.getBedById(bedId);
     await this.wardService.validateFacilityAccess(bed.facilityId, requestingUser);
+    await this.assertBedPermission('BED_MAINTENANCE', bed.facilityId, requestingUser);
 
     const targetStatus = dto.outOfService ? BedStatus.OUT_OF_SERVICE : BedStatus.MAINTENANCE;
 
@@ -708,6 +842,7 @@ export class BedService {
   async completeMaintenance(bedId: string, reason: string | undefined, requestingUser: any) {
     const bed = await this.getBedById(bedId);
     await this.wardService.validateFacilityAccess(bed.facilityId, requestingUser);
+    await this.assertBedPermission('BED_MAINTENANCE_RESTORE', bed.facilityId, requestingUser);
 
     const result = await this.prisma.$transaction(async (tx) => {
       const currentBed = await tx.bed.findUnique({ where: { id: bedId } });
@@ -848,6 +983,9 @@ export class BedService {
     if (!fromBed) {
       throw new NotFoundException(`Source bed with ID ${fromBedId} not found`);
     }
+
+    await this.wardService.validateFacilityAccess(fromBed.facilityId, requestingUser);
+    await this.assertBedPermission('BED_TRANSFER', fromBed.facilityId, requestingUser);
 
     if (fromBed.status !== BedStatus.OCCUPIED || !fromBed.assignments[0]) {
       throw new BadRequestException(`Source bed ${fromBed.bedNumber} is not currently occupied with an active patient`);
@@ -1215,6 +1353,7 @@ export class BedService {
         let facRes = 0;
         let facClean = 0;
         let facMaint = 0;
+        let facOos = 0;
         if (facGroups.length > 0) {
           facTotal = 0;
           facAvail = 0;
@@ -1227,6 +1366,7 @@ export class BedService {
             else if (g.status === BedStatus.RESERVED) facRes += c;
             else if (g.status === BedStatus.CLEANING) facClean += c;
             else if (g.status === BedStatus.MAINTENANCE) facMaint += c;
+            else if (g.status === BedStatus.OUT_OF_SERVICE) facOos += c;
           }
         }
 
@@ -1254,6 +1394,7 @@ export class BedService {
           reservedBeds: facRes,
           cleaningBeds: facClean,
           maintenanceBeds: facMaint,
+          outOfServiceBeds: facOos,
           inventoryRegistered: facTotal > 0,
           availabilityStatus: facTotal === 0 ? 'BED_INVENTORY_NOT_REGISTERED' : 'LIVE_VERIFIED',
           occupancyRate,
@@ -1354,8 +1495,10 @@ export class BedService {
         reservedBeds: 0,
         cleaningBeds: 0,
         maintenanceBeds: 0,
+        outOfServiceBeds: 0,
         occupancyRate: 0,
         inventoryRegistered: false,
+        hasActiveHospitals: allFacilities.length > 0,
         status: 'UNREGISTERED',
         availabilityStatus: 'BED_INVENTORY_NOT_REGISTERED',
         indicator: 'yellow' as const,
@@ -1377,10 +1520,10 @@ export class BedService {
       })
       .catch(() => [] as Array<{ facilityId: string; status: BedStatus; _count: { _all: number } }>);
 
-    const statusCountMap = new Map<string, { available: number; reserved: number; occupied: number; cleaning: number; maintenance: number; total: number }>();
+    const statusCountMap = new Map<string, { available: number; reserved: number; occupied: number; cleaning: number; maintenance: number; outOfService: number; total: number }>();
     for (const grp of bedStatusGroups) {
       if (activeFacilityIds.size > 0 && !activeFacilityIds.has(grp.facilityId)) continue;
-      const entry = statusCountMap.get(grp.facilityId) || { available: 0, reserved: 0, occupied: 0, cleaning: 0, maintenance: 0, total: 0 };
+      const entry = statusCountMap.get(grp.facilityId) || { available: 0, reserved: 0, occupied: 0, cleaning: 0, maintenance: 0, outOfService: 0, total: 0 };
       const count = grp._count._all || 0;
       entry.total += count;
       if (grp.status === BedStatus.AVAILABLE) entry.available += count;
@@ -1388,6 +1531,7 @@ export class BedService {
       else if (grp.status === BedStatus.OCCUPIED) entry.occupied += count;
       else if (grp.status === BedStatus.CLEANING) entry.cleaning += count;
       else if (grp.status === BedStatus.MAINTENANCE) entry.maintenance += count;
+      else if (grp.status === BedStatus.OUT_OF_SERVICE) entry.outOfService += count;
       statusCountMap.set(grp.facilityId, entry);
     }
 
@@ -1397,6 +1541,7 @@ export class BedService {
     const reservedBeds = allStatuses.reduce((sum, s) => sum + (statusCountMap.get(s.facilityId)?.reserved ?? 0), 0);
     const cleaningBeds = allStatuses.reduce((sum, s) => sum + (statusCountMap.get(s.facilityId)?.cleaning ?? 0), 0);
     const maintenanceBeds = allStatuses.reduce((sum, s) => sum + (statusCountMap.get(s.facilityId)?.maintenance ?? 0), 0);
+    const outOfServiceBeds = allStatuses.reduce((sum, s) => sum + (statusCountMap.get(s.facilityId)?.outOfService ?? 0), 0);
     const icuTotal = allStatuses.reduce((sum, s) => sum + s.icuBeds, 0);
     const icuAvail = allStatuses.reduce((sum, s) => sum + s.icuAvailable, 0);
     const genTotal = allStatuses.reduce((sum, s) => sum + s.generalBeds, 0);
@@ -1423,6 +1568,7 @@ export class BedService {
       reservedBeds,
       cleaningBeds,
       maintenanceBeds,
+      outOfServiceBeds,
       occupancyRate,
       inventoryRegistered: totalBeds > 0,
       status: totalBeds === 0 ? 'UNREGISTERED' : indicator === 'green' ? 'AVAILABLE' : indicator === 'yellow' ? 'LIMITED' : 'FULL',
@@ -1466,6 +1612,7 @@ export class BedService {
         const facRes = real ? real.reserved : 0;
         const facClean = real ? real.cleaning : 0;
         const facMaint = real ? real.maintenance : 0;
+        const facOos = real ? real.outOfService : 0;
         return {
           id: s.facilityId,
           facilityId: s.facilityId,
@@ -1478,6 +1625,7 @@ export class BedService {
           reservedBeds: facRes,
           cleaningBeds: facClean,
           maintenanceBeds: facMaint,
+          outOfServiceBeds: facOos,
           inventoryRegistered: facTotal > 0,
           availabilityStatus: facTotal > 0 ? 'LIVE_VERIFIED' : 'BED_INVENTORY_NOT_REGISTERED',
           icuBeds: s.icuBeds,
@@ -1622,72 +1770,11 @@ export class BedService {
   }
 
   /**
-   * Update Hospital Bed Status
+   * Synchronize Hospital Bed Status from genuine physical Bed records.
+   * Never fabricates capacity by accepting arbitrary numeric totals without physical Bed records.
    */
-  async updateBedStatus(facilityId: string, data: any) {
-    const existing = await this.prisma.hospitalBedStatus.findUnique({
-      where: { facilityId },
-    });
-
-    const totalBeds = data.totalBeds !== undefined ? Number(data.totalBeds) : existing?.totalBeds || 0;
-    const occupiedBeds = data.occupiedBeds !== undefined ? Number(data.occupiedBeds) : existing?.occupiedBeds || 0;
-    const availableBeds = data.availableBeds !== undefined
-      ? Number(data.availableBeds)
-      : Math.max(0, totalBeds - occupiedBeds);
-
-    const icuBeds = data.icuBeds !== undefined ? Number(data.icuBeds) : existing?.icuBeds || 0;
-    const icuAvailable = data.icuAvailable !== undefined ? Number(data.icuAvailable) : existing?.icuAvailable || 0;
-    const generalBeds = data.generalBeds !== undefined ? Number(data.generalBeds) : existing?.generalBeds || 0;
-    const generalAvailable = data.generalAvailable !== undefined ? Number(data.generalAvailable) : existing?.generalAvailable || 0;
-    const emergencyBeds = data.emergencyBeds !== undefined ? Number(data.emergencyBeds) : existing?.emergencyBeds || 0;
-    const emergencyAvailable = data.emergencyAvailable !== undefined ? Number(data.emergencyAvailable) : existing?.emergencyAvailable || 0;
-
-    let status = 'AVAILABLE';
-    if (availableBeds === 0) status = 'FULL';
-    else if (availableBeds <= 20) status = 'LIMITED';
-
-    const updated = await this.prisma.hospitalBedStatus.upsert({
-      where: { facilityId },
-      update: {
-        totalBeds,
-        occupiedBeds,
-        availableBeds,
-        icuBeds,
-        icuAvailable,
-        generalBeds,
-        generalAvailable,
-        emergencyBeds,
-        emergencyAvailable,
-        status: data.status || status,
-        lastUpdated: new Date(),
-      },
-      create: {
-        facilityId,
-        hospitalName: data.hospitalName || 'Hospital Facility',
-        totalBeds,
-        occupiedBeds,
-        availableBeds,
-        icuBeds,
-        icuAvailable,
-        generalBeds,
-        generalAvailable,
-        emergencyBeds,
-        emergencyAvailable,
-        status: data.status || status,
-        lastUpdated: new Date(),
-      },
-    });
-
-    this.bedGateway.emitBedOccupancyUpdated(facilityId, {
-      facilityId,
-      totalBeds: updated.totalBeds,
-      occupiedBeds: updated.occupiedBeds,
-      availableBeds: updated.availableBeds,
-      status: updated.status,
-      lastUpdated: updated.lastUpdated,
-    });
-
-    return updated;
+  async updateBedStatus(facilityId: string, _data: any) {
+    return this.syncFacilityBedCounts(facilityId);
   }
 
   /**
@@ -1878,11 +1965,24 @@ export class BedService {
     const bed = await this.getBedById(bedId);
     if (requestingUser) {
       await this.wardService.validateFacilityAccess(bed.facilityId, requestingUser);
+      await this.assertBedPermission('BED_STATUS_DIRECT', bed.facilityId, requestingUser);
     }
 
     const prevStatus = bed.status as BedStatus;
     if (prevStatus === status) {
       return bed;
+    }
+
+    // Never allow bypassing discharge & cleaning by manually marking an OCCUPIED bed AVAILABLE
+    if (prevStatus === BedStatus.OCCUPIED && status === BedStatus.AVAILABLE) {
+      throw new BadRequestException(
+        `Cannot mark occupied bed '${bed.bedNumber}' as AVAILABLE directly. Complete patient discharge and bed cleaning first.`,
+      );
+    }
+    if (prevStatus === BedStatus.OCCUPIED && (status === BedStatus.MAINTENANCE || status === BedStatus.OUT_OF_SERVICE)) {
+      throw new BadRequestException(
+        `Cannot move occupied bed '${bed.bedNumber}' to ${status} while a patient is assigned.`,
+      );
     }
 
     const updatedBed = await this.prisma.$transaction(async (tx) => {

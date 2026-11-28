@@ -143,7 +143,9 @@ export function NetworkBedAvailabilityWidget({
             <Building2 className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0 mt-0.5" />
             <div>
               <p className="text-xs font-bold text-slate-900 dark:text-white">
-                Hospital bed inventory has not been registered yet.
+                {data.hasActiveHospitals === false
+                  ? 'No active MediNexa network hospitals registered yet.'
+                  : 'Hospital bed inventory has not been registered yet.'}
               </p>
               <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
                 Network hospitals need to register their actual wards and physical beds before verified bed availability can be displayed.

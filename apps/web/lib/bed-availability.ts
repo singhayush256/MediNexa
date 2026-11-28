@@ -22,7 +22,9 @@ export interface FacilityBedCard {
   reservedBeds?: number;
   cleaningBeds?: number;
   maintenanceBeds?: number;
+  outOfServiceBeds?: number;
   inventoryRegistered?: boolean;
+  hasActiveHospitals?: boolean;
   availabilityStatus?: string;
   icuBeds?: number;
   icuAvailable: number;
@@ -46,7 +48,9 @@ export interface LiveBedData {
   reservedBeds?: number;
   cleaningBeds?: number;
   maintenanceBeds?: number;
+  outOfServiceBeds?: number;
   inventoryRegistered?: boolean;
+  hasActiveHospitals?: boolean;
   availabilityStatus?: string;
   occupancyRate: number;
   status: 'AVAILABLE' | 'LIMITED' | 'FULL' | 'UNREGISTERED';
@@ -66,7 +70,8 @@ export function isUnregisteredBedInventory(
   return (
     data.inventoryRegistered === false ||
     data.status === 'UNREGISTERED' ||
-    data.availabilityStatus === 'BED_INVENTORY_NOT_REGISTERED'
+    data.availabilityStatus === 'BED_INVENTORY_NOT_REGISTERED' ||
+    data.availabilityStatus === 'NO_ACTIVE_HOSPITALS'
   );
 }
 

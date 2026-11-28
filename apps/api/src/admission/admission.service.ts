@@ -475,15 +475,13 @@ export class AdmissionService {
       return updated!;
     });
 
-    // 2. Release active bed into CLEANING (unless explicit skipCleaning/AVAILABLE confirmation)
+    // 2. Release active bed into CLEANING (never bypass required cleaning after discharge)
     if (adm.currentAssignment) {
-      const targetBedStatus =
-        (dto as any).targetStatus === BedStatus.AVAILABLE ? BedStatus.AVAILABLE : BedStatus.CLEANING;
       await this.bedService.releaseBed(
         adm.currentAssignment.bedId,
         {
           reason: `Patient discharged: ${dto.dischargeReason}`,
-          targetStatus: targetBedStatus,
+          targetStatus: BedStatus.CLEANING,
         },
         requestingUser,
       );
