@@ -293,79 +293,72 @@ export default function HospitalPortalGatewayPage() {
               Switch to Patient Portal →
             </Link>
             <ThemeToggle />
+            <button
+              type="button"
+              onClick={() => {
+                formCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                identifierInputRef.current?.focus();
+              }}
+              className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white dark:text-slate-900 text-white font-bold text-xs transition shadow-xs cursor-pointer"
+            >
+              Sign In
+            </button>
           </div>
         </div>
       </header>
 
-      {/* Main Container */}
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-          {/* Left Column: Hospital Overview & Role Identity */}
-          <div className="lg:col-span-6 space-y-6">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-purple-50 dark:bg-purple-950/60 border border-purple-200 dark:border-purple-900 text-purple-700 dark:text-purple-300 text-xs font-bold shadow-xs">
-              <Sparkles className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-              <span>HOSPITAL PORTAL — UNIFIED WORKSPACE</span>
-            </div>
-
-            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-950 dark:text-white">
-              Unified Hospital Portal for <br />
-              <span className="bg-gradient-to-r from-purple-600 to-indigo-600 bg-clip-text text-transparent">
-                Clinical & Operational Staff
-              </span>
-            </h1>
-
-            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              Log in with your official <strong>MediNexa Staff ID</strong> or hospital email. The backend automatically identifies your hospital, department, role, and permissions, routing you to your authorized workspace.
-            </p>
-
-            {/* Quick Actions / Demo Personas Button */}
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Button
-                variant="primary"
-                size="md"
-                icon={<ArrowRight className="w-4 h-4" />}
-                onClick={() => {
-                  formCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                  identifierInputRef.current?.focus();
-                }}
-              >
-                Sign In to Hospital Portal
-              </Button>
-              <Button
-                variant="outline"
-                size="md"
-                icon={<Sparkles className="w-4 h-4 text-amber-500" />}
-                onClick={() => setShowDemoModal(true)}
-                className="border-amber-500/40 text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30 font-bold"
-              >
-                Demo Account
-              </Button>
-            </div>
-
-            {/* Informational Scope Statement */}
-            <div className="p-5 bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs space-y-2">
-              <div className="text-sm font-bold text-slate-900 dark:text-white">
-                One secure portal for your entire hospital team.
-              </div>
-              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                The backend automatically determines your hospital, department, role, and permissions upon authentication.
-              </p>
-              <div className="pt-1 text-xs font-semibold text-purple-700 dark:text-purple-400 tracking-wide">
-                Admin • Manager • Clinical • Operations
-              </div>
-            </div>
-
-            <div className="p-4 bg-slate-100 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800 rounded-2xl flex items-start gap-3">
-              <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-              <div className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                <strong>Hospital Staff Onboarding:</strong> Staff accounts and credentials are created and managed by your Hospital Administrator via Staff Management. Public self-registration for clinical roles is prohibited.
-              </div>
-            </div>
+      {/* Main Container — Portal 1 Centered Hero + Below-the-Fold Workspace Cards */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16">
+        {/* Centered Hero Section (Matching Portal 1) */}
+        <div className="text-center max-w-3xl mx-auto space-y-4">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-purple-50 dark:bg-purple-950/60 border border-purple-200 dark:border-purple-900 text-purple-700 dark:text-purple-300 text-xs font-bold shadow-xs">
+            <Sparkles className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
+            <span>PORTAL 2 — HOSPITAL UNIFIED WORKSPACE</span>
           </div>
 
-          {/* Right Column: Secure Staff Authentication Card */}
-          <div className="lg:col-span-6 max-w-md mx-auto w-full">
-            <div ref={formCardRef} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-xl">
+          <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight text-slate-950 dark:text-white">
+            Unified Hospital Portal for <br />
+            <span className="bg-gradient-to-r from-purple-600 to-indigo-600 bg-clip-text text-transparent">
+              Clinical & Operational Staff
+            </span>
+          </h1>
+
+          <p className="text-base text-slate-600 dark:text-slate-300 max-w-xl mx-auto leading-relaxed">
+            Log in with your official <strong>MediNexa Staff ID</strong> or hospital email. The backend automatically identifies your hospital, department, role, and permissions, routing you to your authorized workspace.
+          </p>
+
+          <div className="pt-4 flex flex-wrap justify-center items-center gap-4">
+            <Button
+              variant="primary"
+              size="lg"
+              icon={<ArrowRight className="w-4 h-4" />}
+              onClick={() => {
+                formCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                identifierInputRef.current?.focus();
+              }}
+            >
+              Sign In to Hospital Portal
+            </Button>
+            <Button
+              variant="outline"
+              size="lg"
+              icon={<Sparkles className="w-4 h-4 text-amber-500" />}
+              onClick={() => setShowDemoModal(true)}
+              className="border-amber-500/40 text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30 font-bold"
+            >
+              Demo Account
+            </Button>
+            <a href="#demo-credentials-section">
+              <Button variant="outline" size="lg" icon={<Users className="w-4 h-4" />}>
+                View All 22 Staff Accounts
+              </Button>
+            </a>
+          </div>
+        </div>
+
+        {/* Centered Secure Staff Authentication Card */}
+        <div className="mt-12 max-w-lg mx-auto w-full">
+          <div ref={formCardRef} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-xl">
               <div className="text-center mb-6">
                 <div className="w-12 h-12 rounded-2xl bg-purple-50 dark:bg-purple-950/60 border border-purple-200 dark:border-purple-800 flex items-center justify-center text-purple-600 dark:text-purple-400 mx-auto mb-3 shadow-xs">
                   <Building2 className="w-6 h-6" />
@@ -662,11 +655,70 @@ export default function HospitalPortalGatewayPage() {
                 </Link>
               </div>
             </div>
+        </div>
+
+        {/* Hospital Portal Feature & Governance Cards Grid (Matching Portal 1 Grid Style) */}
+        <div className="mt-16 grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm hover:shadow-md transition">
+            <div className="w-12 h-12 rounded-2xl bg-purple-50 dark:bg-purple-950/60 border border-purple-100 dark:border-purple-900 flex items-center justify-center text-purple-600 dark:text-purple-400 mb-4">
+              <Building2 className="w-6 h-6" />
+            </div>
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white">One Secure Portal</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
+              The backend automatically determines your hospital, department, role, and permissions upon authentication.
+            </p>
+            <div className="mt-4 text-xs font-bold text-purple-600 dark:text-purple-400">
+              Admin • Manager • Clinical • Operations
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm hover:shadow-md transition">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-100 dark:border-emerald-900 flex items-center justify-center text-emerald-600 dark:text-emerald-400 mb-4">
+              <ShieldCheck className="w-6 h-6" />
+            </div>
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white">Hospital Staff Onboarding</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
+              Staff accounts and credentials are created and managed by your Hospital Administrator via Staff Management. Public self-registration for clinical roles is prohibited.
+            </p>
+            <div className="mt-4 text-xs font-bold text-emerald-600 dark:text-emerald-400">
+              Admin-Provisioned Identity
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm hover:shadow-md transition">
+            <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-100 dark:border-indigo-900 flex items-center justify-center text-indigo-600 dark:text-indigo-400 mb-4">
+              <Stethoscope className="w-6 h-6" />
+            </div>
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white">Unified Clinical & Ops</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
+              Seamless routing to Doctor, Nurse, Reception, Lab, Pharmacy, Billing, Ward Manager, and Ambulance workstations.
+            </p>
+            <a href="#demo-credentials-section" className="inline-flex items-center gap-1 text-xs font-bold text-indigo-600 dark:text-indigo-400 mt-4 hover:underline">
+              Explore Staff Credentials →
+            </a>
           </div>
         </div>
 
         {/* Full Vault of Demo Accounts for Every Portal (2 Accounts each with Unique ID & Password) */}
-        <PortalDemoAccountsHub onAutoFill={handleAutoFill} />
+        <div className="mt-12">
+          <PortalDemoAccountsHub onAutoFill={handleAutoFill} />
+        </div>
+
+        {/* Security & Multi-Hospital Footer Banner (Matching Portal 1) */}
+        <div className="mt-16 p-6 rounded-3xl bg-slate-100 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 flex items-center justify-center">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div>
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">Enterprise Hospital Identity Protected</h4>
+              <p className="text-xs text-slate-500 dark:text-slate-400">Multi-tenant hospital isolation, RBAC permissions, 256-bit AES encryption & Google Authenticator 2FA.</p>
+            </div>
+          </div>
+          <Link href="/patient" className="px-4 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition">
+            Patient Health Portal →
+          </Link>
+        </div>
 
         {/* Demo Hospital Persona Switcher Modal */}
         <RoleSwitcherModal
