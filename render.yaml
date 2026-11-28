@@ -12,7 +12,7 @@ services:
     region: ohio
     plan: starter
     buildCommand: npm install --include=dev && npm run build --workspace=@medinexa/types && npm run build --workspace=@medinexa/validation && npx prisma generate --schema=./database/prisma/schema.prisma && npm run build:api
-    startCommand: npm run db:migrate && node apps/api/scripts/onboard-network-hospitals.mjs && node apps/api/dist/main.js
+    startCommand: npm run db:migrate:deploy && node apps/api/dist/main.js
     healthCheckPath: /api/v1/health
     envVars:
       - key: NODE_ENV

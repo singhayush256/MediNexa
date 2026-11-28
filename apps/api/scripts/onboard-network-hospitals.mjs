@@ -112,9 +112,29 @@ const HOSPITALS = [
 ];
 
 async function main() {
+  console.log('[Onboarding] Onboarding started (Synthetic Demo Hospital Fixtures)');
+
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_SYNTHETIC_DEMO_BEDS !== 'true') {
+    console.warn(
+      '[Onboarding] Refusing to insert synthetic demo hospitals in production. Set ALLOW_SYNTHETIC_DEMO_BEDS=true only in an isolated demo environment.',
+    );
+    await prisma.$disconnect();
+    return;
+  }
+
+  const existingHospitals = await prisma.facility.count();
+  const eligibleHospitals = await prisma.facility.count({ where: { status: 'ACTIVE' } });
+  const existingWards = await prisma.ward.count({ where: { status: WardStatus.ACTIVE } });
   const existingActiveBeds = await prisma.bed.count({ where: { isActive: true } });
+
+  console.log(`[Onboarding] Existing hospitals found: ${existingHospitals}`);
+  console.log(`[Onboarding] Eligible hospital records found: ${eligibleHospitals}`);
+  console.log(`[Onboarding] Wards verified: ${existingWards}`);
+  console.log(`[Onboarding] Physical beds verified: ${existingActiveBeds}`);
+
   if (existingActiveBeds > 0) {
-    console.log(`Network inventory already present (${existingActiveBeds} active beds). Skipping onboarding.`);
+    console.log(`[Onboarding] Network inventory already present (${existingActiveBeds} active beds). Skipping duplicate seeding.`);
+    console.log('[Onboarding] Onboarding completed');
     await prisma.$disconnect();
     return;
   }
@@ -269,13 +289,24 @@ async function main() {
       },
     });
 
-    console.log(`Onboarded ${h.code} (${h.name}): ${availableBeds} available / ${totalBeds} total`);
+    console.log(`[Onboarding] Processed ${h.code} (${h.name}): ${availableBeds} available / ${totalBeds} total`);
   }
+
+  const [finalHospitals, finalWards, finalBeds] = await Promise.all([
+    prisma.facility.count({ where: { status: 'ACTIVE' } }),
+    prisma.ward.count({ where: { status: WardStatus.ACTIVE } }),
+    prisma.bed.count({ where: { isActive: true } }),
+  ]);
+  console.log(`[Onboarding] Eligible hospital records found: ${finalHospitals}`);
+  console.log(`[Onboarding] Wards verified: ${finalWards}`);
+  console.log(`[Onboarding] Physical beds verified: ${finalBeds}`);
+  console.log('[Onboarding] Onboarding completed');
 
   await prisma.$disconnect();
 }
 
 main().catch(async (err) => {
-  console.error('Network hospital onboarding warning:', err?.message || err);
+  console.error('[Onboarding] Onboarding failed:', err?.message || err);
   await prisma.$disconnect();
+  process.exit(1);
 });
