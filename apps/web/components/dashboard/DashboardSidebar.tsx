@@ -77,11 +77,13 @@ export function DashboardSidebar({ role: initialRole, className = '' }: Dashboar
   const pathname = usePathname();
   const [activeRole, setActiveRole] = useState(initialRole || 'STAFF');
 
-  // Keep track of collapsed sections (default all expanded)
-  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+  // Keep track of expanded sections (default only Command Center expanded, matching clean sidebar layout)
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
+    command_center: true,
+  });
 
   const toggleSection = (sectionId: string) => {
-    setCollapsedSections((prev) => ({
+    setExpandedSections((prev) => ({
       ...prev,
       [sectionId]: !prev[sectionId],
     }));
@@ -548,7 +550,7 @@ export function DashboardSidebar({ role: initialRole, className = '' }: Dashboar
     >
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
         {visibleSections.map((section) => {
-          const isCollapsed = !!collapsedSections[section.id];
+          const isCollapsed = !expandedSections[section.id];
           return (
             <div key={section.id} className="space-y-1">
               <button
