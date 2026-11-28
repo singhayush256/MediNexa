@@ -294,13 +294,14 @@ export default function LiveBedsDashboardPage() {
 
   // Initial Load
   useEffect(() => {
-    const token = getToken();
     let userFacilityId: string | null = null;
+    let isDemoSession = false;
     try {
       const stored = localStorage.getItem('medinexa_user');
       if (stored) {
         const u = JSON.parse(stored);
         setUser(u);
+        isDemoSession = u.isDemo === true;
         const role = (u.roleCode || u.role?.code || '').toUpperCase();
         const isSuper = ['SUPER_ADMIN', 'MEDINEXA_ADMIN'].includes(role);
         if (!isSuper && u.facilityId) {
@@ -309,6 +310,15 @@ export default function LiveBedsDashboardPage() {
         }
       }
     } catch {}
+
+    // For demo sessions (synthetic token), skip backend calls and use telemetry fallback immediately
+    if (isDemoSession) {
+      applyTelemetryBedFallback(userFacilityId || 'HOSPITAL_A');
+      setLoading(false);
+      return;
+    }
+
+    const token = getToken();
 
     if (token) {
       fetch(`${apiUrl}/auth/me`, {
@@ -349,6 +359,7 @@ export default function LiveBedsDashboardPage() {
       })
       .catch(() => {
         setFacilities([]);
+        applyTelemetryBedFallback();
       })
       .finally(() => setLoading(false));
   }, [apiUrl]);

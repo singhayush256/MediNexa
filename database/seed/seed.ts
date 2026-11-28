@@ -1038,6 +1038,94 @@ async function main() {
 
   // STEP 6: ADMIN USERS
   console.log('👤 Seeding System Administrator & Hospital Administrators...');
+
+  // ─── DEMO PORTAL CANONICAL ACCOUNTS ────────────────────────────────────────
+  // These email addresses are referenced by the frontend demo-portals.ts switcher.
+  // They must exist in DB so that the backend auth service can resolve them.
+  console.log('🎭 Seeding canonical demo portal accounts (@medinexa.com)...');
+  const demoPortalAccounts = [
+    // Super Admin
+    { email: 'admin@medinexa.com',          firstName: 'Ayush',    lastName: 'Dev',         roleKey: 'MEDINEXA_ADMIN',   facilityId: facilityDelhi.id },
+    { email: 'director@medinexa.com',       firstName: 'Medical',  lastName: 'Director',    roleKey: 'MEDINEXA_ADMIN',   facilityId: facilityDelhi.id },
+    // Hospital Admin A & B
+    { email: 'admin.hospitalA@medinexa.com', firstName: 'Sunita',  lastName: 'Singh',       roleKey: 'HOSPITAL_ADMIN',   facilityId: facilityDelhi.id },
+    { email: 'admin.hospitalB@medinexa.com', firstName: 'Vikram',  lastName: 'Patel',       roleKey: 'HOSPITAL_ADMIN',   facilityId: facilityMumbai.id },
+    // Manager A & B
+    { email: 'ward.manager@medinexa.com',   firstName: 'Ramesh',   lastName: 'Kumar',       roleKey: 'MANAGER',          facilityId: facilityDelhi.id },
+    { email: 'ward.manager.b@medinexa.com', firstName: 'Suresh',   lastName: 'Nair',        roleKey: 'MANAGER',          facilityId: facilityMumbai.id },
+    // Receptionist A & B
+    { email: 'reception@medinexa.com',      firstName: 'Pooja',    lastName: 'Verma',       roleKey: 'RECEPTIONIST',     facilityId: facilityDelhi.id },
+    { email: 'reception.b@medinexa.com',    firstName: 'Rahul',    lastName: 'Tiwari',      roleKey: 'RECEPTIONIST',     facilityId: facilityMumbai.id },
+    // Doctor A & B
+    { email: 'dr.rajesh.singh@medinexa.com', firstName: 'Rajesh', lastName: 'Singh',        roleKey: 'DOCTOR',           facilityId: facilityDelhi.id },
+    { email: 'dr.ananya.b@medinexa.com',    firstName: 'Ananya',   lastName: 'Bhatt',       roleKey: 'DOCTOR',           facilityId: facilityMumbai.id },
+    // Nurse A & B
+    { email: 'nurse.priya@medinexa.com',    firstName: 'Priya',    lastName: 'Sharma',      roleKey: 'NURSE',            facilityId: facilityDelhi.id },
+    { email: 'nurse.kavita.b@medinexa.com', firstName: 'Kavita',   lastName: 'Nair',        roleKey: 'NURSE',            facilityId: facilityMumbai.id },
+    // Lab Staff A & B
+    { email: 'lab.anil@medinexa.com',       firstName: 'Anil',     lastName: 'Chandra',     roleKey: 'LAB_STAFF',        facilityId: facilityDelhi.id },
+    { email: 'lab.ramesh.b@medinexa.com',   firstName: 'Ramesh',   lastName: 'Babu',        roleKey: 'LAB_STAFF',        facilityId: facilityMumbai.id },
+    // Pharmacy A & B
+    { email: 'pharmacist.rahul@medinexa.com', firstName: 'Rahul', lastName: 'Joshi',        roleKey: 'PHARMACY_STAFF',   facilityId: facilityDelhi.id },
+    { email: 'pharmacy.b@medinexa.com',     firstName: 'Neha',     lastName: 'Gupta',       roleKey: 'PHARMACY_STAFF',   facilityId: facilityMumbai.id },
+    // Billing A & B
+    { email: 'billing.kavita@medinexa.com', firstName: 'Kavita',   lastName: 'Sharma',      roleKey: 'BILLING_STAFF',    facilityId: facilityDelhi.id },
+    { email: 'billing.gaurav.b@medinexa.com', firstName: 'Gaurav', lastName: 'Mehta',       roleKey: 'BILLING_STAFF',    facilityId: facilityMumbai.id },
+    // Ambulance A & B
+    { email: 'ambulance.driver@medinexa.com', firstName: 'Amit',  lastName: 'Yadav',        roleKey: 'AMBULANCE_DRIVER', facilityId: facilityDelhi.id },
+    { email: 'ambulance.b@medinexa.com',    firstName: 'Suresh',   lastName: 'Rawat',       roleKey: 'AMBULANCE_DRIVER', facilityId: facilityMumbai.id },
+    // Demo Patients
+    { email: 'ayush.singh@patient.medinexa.health', firstName: 'Ayush', lastName: 'Singh',  roleKey: 'PATIENT',          facilityId: facilityDelhi.id },
+    { email: 'priya.sharma@patient.medinexa.health', firstName: 'Priya', lastName: 'Sharma', roleKey: 'PATIENT',         facilityId: facilityDelhi.id },
+  ];
+
+  for (const acc of demoPortalAccounts) {
+    const existing = await prisma.user.findFirst({ where: { email: acc.email } });
+    if (!existing) {
+      const created = await prisma.user.create({
+        data: {
+          email: acc.email,
+          passwordHash: defaultPasswordHash,
+          firstName: acc.firstName,
+          lastName: acc.lastName,
+          phone: '+91 90000 00000',
+          status: UserStatus.ACTIVE,
+          roleId: roleMap[acc.roleKey] || roleMap['PATIENT'],
+          organizationId: org.id,
+          facilityId: acc.facilityId,
+        },
+      });
+      // Create patient profile for patient demo accounts
+      if (acc.roleKey === 'PATIENT') {
+        await prisma.patientProfile.create({
+          data: {
+            userId: created.id,
+            gender: 'MALE',
+            dateOfBirth: new Date('1990-01-01'),
+            bloodGroup: 'O_POSITIVE',
+            address: 'Demo Address, New Delhi',
+            phone: '+91 90000 00000',
+          },
+        }).catch(() => {});
+      }
+      // Create doctor profile for doctor demo accounts
+      if (acc.roleKey === 'DOCTOR' && deptMap['CARDIO']) {
+        await prisma.doctorProfile.create({
+          data: {
+            userId: created.id,
+            facilityId: acc.facilityId,
+            departmentId: deptMap['CARDIO'],
+            specialtyId: specialtyMap['CARDIO'],
+            licenseNumber: `DEMO-DR-${acc.firstName.toUpperCase().slice(0, 3)}-001`,
+            status: 'ACTIVE',
+          },
+        }).catch(() => {});
+      }
+    }
+  }
+  console.log(`✅ ${demoPortalAccounts.length} canonical demo portal accounts ensured (@medinexa.com domain).`);
+  // ─────────────────────────────────────────────────────────────────────────────
+
   await prisma.user.create({
     data: {
       email: 'admin@medinexa.in',
