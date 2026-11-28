@@ -101,7 +101,8 @@ async function bootstrap() {
       if (isAllowedCorsOrigin(origin)) {
         return callback(null, true);
       }
-      return callback(new Error(`Origin ${origin} not allowed by MediNexa Production CORS policy.`));
+      // Reject disallowed origins cleanly without emitting Access-Control-Allow-Origin or throwing HTTP 500
+      return callback(null, false);
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'],
