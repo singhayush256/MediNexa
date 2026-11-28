@@ -60,6 +60,7 @@ interface NavLinkItem {
   icon: React.ReactNode;
   allowedRoles: string[];
   highlight?: boolean;
+  children?: NavLinkItem[];
 }
 
 interface NavSection {
@@ -77,16 +78,37 @@ export function DashboardSidebar({ role: initialRole, className = '' }: Dashboar
   const pathname = usePathname();
   const [activeRole, setActiveRole] = useState(initialRole || 'STAFF');
 
-  // Keep track of expanded sections (default only Command Center expanded, matching clean sidebar layout)
-  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
-    command_center: true,
+  const SIDEBAR_STORAGE_KEY = 'medinexa_admin_sidebar_expanded_v1';
+
+  // Keep track of expanded sections & nested parent groups (persisted across route transitions)
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = sessionStorage.getItem(SIDEBAR_STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed && typeof parsed === 'object') {
+            return { command_center: true, ...parsed };
+          }
+        }
+      } catch {}
+    }
+    return { command_center: true };
   });
 
   const toggleSection = (sectionId: string) => {
-    setExpandedSections((prev) => ({
-      ...prev,
-      [sectionId]: !prev[sectionId],
-    }));
+    setExpandedSections((prev) => {
+      const next = {
+        ...prev,
+        [sectionId]: !prev[sectionId],
+      };
+      if (typeof window !== 'undefined') {
+        try {
+          sessionStorage.setItem(SIDEBAR_STORAGE_KEY, JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
   };
 
   useEffect(() => {
@@ -145,35 +167,50 @@ export function DashboardSidebar({ role: initialRole, className = '' }: Dashboar
           allowedRoles: ['HOSPITAL_ADMIN', 'MEDINEXA_ADMIN', 'ADMIN', 'SUPER_ADMIN'],
         },
         {
-          title: 'Doctor Administration',
+          title: 'Doctors',
           href: '/dashboard/admin/doctors',
           icon: <Stethoscope className="w-4 h-4" />,
-          allowedRoles: ['HOSPITAL_ADMIN', 'MEDINEXA_ADMIN', 'ADMIN', 'SUPER_ADMIN'],
+          allowedRoles: ['HOSPITAL_ADMIN', 'MEDINEXA_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'DOCTOR'],
+          children: [
+            {
+              title: 'Doctor Administration',
+              href: '/dashboard/admin/doctors',
+              icon: <Stethoscope className="w-3.5 h-3.5" />,
+              allowedRoles: ['HOSPITAL_ADMIN', 'MEDINEXA_ADMIN', 'ADMIN', 'SUPER_ADMIN'],
+            },
+            {
+              title: 'Doctor Directory',
+              href: '/dashboard/doctors',
+              icon: <Users className="w-3.5 h-3.5" />,
+              allowedRoles: ['HOSPITAL_ADMIN', 'MEDINEXA_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'DOCTOR'],
+            },
+          ],
         },
         {
-          title: 'Manager Administration',
+          title: 'Managers',
           href: '/dashboard/admin/managers',
           icon: <Briefcase className="w-4 h-4" />,
-          allowedRoles: ['HOSPITAL_ADMIN', 'MEDINEXA_ADMIN', 'ADMIN', 'SUPER_ADMIN'],
+          allowedRoles: ['HOSPITAL_ADMIN', 'MEDINEXA_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MANAGER', 'HR_MANAGER', 'EXECUTIVE'],
+          children: [
+            {
+              title: 'Manager Administration',
+              href: '/dashboard/admin/managers',
+              icon: <ShieldCheck className="w-3.5 h-3.5" />,
+              allowedRoles: ['HOSPITAL_ADMIN', 'MEDINEXA_ADMIN', 'ADMIN', 'SUPER_ADMIN'],
+            },
+            {
+              title: 'Manager Operations',
+              href: '/dashboard/manager',
+              icon: <LayoutDashboard className="w-3.5 h-3.5" />,
+              allowedRoles: ['HOSPITAL_ADMIN', 'MEDINEXA_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MANAGER', 'HR_MANAGER', 'EXECUTIVE'],
+            },
+          ],
         },
         {
           title: 'Staff HRMS & Leave',
           href: '/dashboard/hrms',
           icon: <Briefcase className="w-4 h-4" />,
           allowedRoles: ['HOSPITAL_ADMIN', 'MEDINEXA_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'HR_MANAGER', 'MANAGER', 'EXECUTIVE'],
-        },
-        {
-          title: 'Doctor Directory',
-          href: '/dashboard/doctors',
-          icon: <Stethoscope className="w-4 h-4" />,
-          allowedRoles: ['HOSPITAL_ADMIN', 'MEDINEXA_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'DOCTOR'],
-        },
-        {
-          title: 'Manager Operations',
-          href: '/dashboard/manager',
-          icon: <LayoutDashboard className="w-4 h-4" />,
-          highlight: true,
-          allowedRoles: ['HOSPITAL_ADMIN', 'MEDINEXA_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MANAGER', 'HR_MANAGER', 'EXECUTIVE'],
         },
         {
           title: 'Nursing Stations',
@@ -538,11 +575,53 @@ export function DashboardSidebar({ role: initialRole, className = '' }: Dashboar
   const visibleSections = allSections
     .map((section) => ({
       ...section,
-      links: section.links.filter((link) => {
-        return link.allowedRoles.some((allowed) => normalizeRoleCode(allowed) === userRole);
-      }),
+      links: section.links
+        .filter((link) => link.allowedRoles.some((allowed) => normalizeRoleCode(allowed) === userRole))
+        .map((link) =>
+          link.children
+            ? {
+                ...link,
+                children: link.children.filter((c) =>
+                  c.allowedRoles.some((allowed) => normalizeRoleCode(allowed) === userRole),
+                ),
+              }
+            : link,
+        ),
     }))
     .filter((section) => section.links.length > 0);
+
+  // Auto-expand the active section and any nested parent group on direct route load or refresh
+  useEffect(() => {
+    if (!pathname) return;
+    const updates: Record<string, boolean> = {};
+    for (const section of visibleSections) {
+      for (const link of section.links) {
+        const matchesLink = pathname === link.href || (link.href !== '/dashboard' && pathname.startsWith(`${link.href}/`));
+        const matchesChild = link.children?.some(
+          (c) => pathname === c.href || pathname.startsWith(`${c.href}/`),
+        );
+        if (matchesLink || matchesChild) {
+          updates[section.id] = true;
+          if (link.children && link.children.length > 0) {
+            updates[`group:${link.title}`] = true;
+          }
+        }
+      }
+    }
+    if (Object.keys(updates).length > 0) {
+      setExpandedSections((prev) => {
+        const needsChange = Object.entries(updates).some(([k, v]) => prev[k] !== v);
+        if (!needsChange) return prev;
+        const next = { ...prev, ...updates };
+        if (typeof window !== 'undefined') {
+          try {
+            sessionStorage.setItem(SIDEBAR_STORAGE_KEY, JSON.stringify(next));
+          } catch {}
+        }
+        return next;
+      });
+    }
+  }, [pathname, userRole]);
 
   return (
     <aside
@@ -569,6 +648,67 @@ export function DashboardSidebar({ role: initialRole, className = '' }: Dashboar
               {!isCollapsed && (
                 <div className="space-y-0.5 mt-0.5">
                   {section.links.map((link) => {
+                    const hasChildren = Array.isArray(link.children) && link.children.length > 0;
+                    if (hasChildren) {
+                      const groupKey = `group:${link.title}`;
+                      const isChildActive = link.children!.some(
+                        (c) => pathname === c.href || pathname.startsWith(`${c.href}/`),
+                      );
+                      const isGroupExpanded = !!expandedSections[groupKey] || isChildActive;
+                      return (
+                        <div key={link.title} className="space-y-0.5">
+                          <button
+                            type="button"
+                            onClick={() => toggleSection(groupKey)}
+                            className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                              isChildActive
+                                ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
+                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800/60'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 truncate">
+                              <span className={isChildActive ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400'}>
+                                {link.icon}
+                              </span>
+                              <span className="truncate">{link.title}</span>
+                            </div>
+                            {isGroupExpanded ? (
+                              <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            )}
+                          </button>
+
+                          {isGroupExpanded && (
+                            <div className="pl-5 space-y-0.5">
+                              {link.children!.map((child) => {
+                                const childActive = pathname === child.href;
+                                return (
+                                  <Link
+                                    key={child.href}
+                                    href={child.href}
+                                    className={`flex items-center justify-between px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+                                      childActive
+                                        ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/20'
+                                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800/60'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-2 truncate">
+                                      <span className={childActive ? 'text-white' : 'text-slate-400'}>
+                                        {child.icon}
+                                      </span>
+                                      <span className="truncate">{child.title}</span>
+                                    </div>
+                                    {childActive && <ChevronRight className="w-3.5 h-3.5 opacity-70 shrink-0" />}
+                                  </Link>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }
+
                     const isActive = pathname === link.href;
                     return (
                       <Link

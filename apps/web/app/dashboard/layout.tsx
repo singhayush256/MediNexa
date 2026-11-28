@@ -16,43 +16,44 @@ import { DashboardShellProvider } from '@/components/dashboard/DashboardShellCon
 const ROUTE_PERMISSIONS: Record<string, string[]> = {
   // Super Admin Platform
   '/dashboard/super-admin': ['SUPER_ADMIN', 'MEDINEXA_ADMIN'],
-  '/dashboard/admin': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE'],
-  '/dashboard/admin/backup': ['HOSPITAL_ADMIN', 'ADMIN'],
+  '/dashboard/admin/backup': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN'],
+  '/dashboard/admin': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'MANAGER', 'HR_MANAGER'],
 
   // Executive & Admin Settings
-  '/dashboard/command-center': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE'],
-  '/dashboard/executive': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE'],
-  '/dashboard/system-health': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE'],
-  '/dashboard/audit': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE'],
-  '/dashboard/security': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE'],
-  '/dashboard/subscription': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE'],
-  '/dashboard/analytics': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE'],
-  '/dashboard/procurement': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE'],
+  '/dashboard/command-center': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'DOCTOR', 'NURSE', 'EMS_OPERATOR', 'WARD_MANAGER', 'EMERGENCY_STAFF', 'AMBULANCE_DRIVER'],
+  '/dashboard/executive': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE', 'SUPER_ADMIN', 'MEDINEXA_ADMIN'],
+  '/dashboard/system-health': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE', 'SUPER_ADMIN', 'MEDINEXA_ADMIN'],
+  '/dashboard/audit': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE', 'SUPER_ADMIN', 'MEDINEXA_ADMIN'],
+  '/dashboard/security': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE', 'SUPER_ADMIN', 'MEDINEXA_ADMIN'],
+  '/dashboard/subscription': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE', 'SUPER_ADMIN', 'MEDINEXA_ADMIN'],
+  '/dashboard/analytics': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE', 'SUPER_ADMIN', 'MEDINEXA_ADMIN'],
+  '/dashboard/procurement': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'BILLING_STAFF'],
 
   // Hospital Revenue & Finance
-  '/dashboard/revenue': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE', 'BILLING_STAFF'],
-  '/dashboard/finance': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE', 'BILLING_STAFF'],
+  '/dashboard/revenue': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE', 'BILLING_STAFF', 'SUPER_ADMIN', 'MEDINEXA_ADMIN'],
+  '/dashboard/finance': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE', 'BILLING_STAFF', 'SUPER_ADMIN', 'MEDINEXA_ADMIN'],
 
   // Billing & Insurance Claims
-  '/dashboard/billing': ['BILLING_STAFF'],
-  '/dashboard/insurance': ['BILLING_STAFF', 'INSURANCE_COORDINATOR'],
-  '/dashboard/claims': ['BILLING_STAFF', 'INSURANCE_COORDINATOR'],
+  '/dashboard/billing': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'BILLING_STAFF'],
+  '/dashboard/insurance': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'BILLING_STAFF', 'INSURANCE_COORDINATOR', 'INSURANCE_STAFF'],
+  '/dashboard/claims': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'BILLING_STAFF', 'INSURANCE_COORDINATOR', 'INSURANCE_STAFF'],
 
   // Staff Management (HRMS) & Manager Operations
-  '/dashboard/manager': ['MANAGER', 'HR_MANAGER', 'WARD_MANAGER'],
+  '/dashboard/manager': ['HOSPITAL_ADMIN', 'ADMIN', 'EXECUTIVE', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'MANAGER', 'HR_MANAGER', 'WARD_MANAGER'],
   '/dashboard/hrms': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'MANAGER', 'HR_MANAGER', 'EXECUTIVE'],
 
   // Pharmacy & Prescriptions
-  '/dashboard/pharmacy/prescriptions': ['PHARMACY_STAFF', 'PHARMACIST'],
-  '/dashboard/pharmacy': ['PHARMACY_STAFF', 'PHARMACIST'],
+  '/dashboard/pharmacy/prescriptions': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'DOCTOR', 'PHARMACY_STAFF', 'PHARMACIST'],
+  '/dashboard/pharmacy/forecasting': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'PHARMACY_STAFF', 'PHARMACIST'],
+  '/dashboard/pharmacy': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'PHARMACY_STAFF', 'PHARMACIST'],
   '/dashboard/inventory': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'PHARMACY_STAFF', 'PHARMACIST', 'EXECUTIVE'],
-  '/dashboard/medication-reminders': ['DOCTOR', 'NURSE', 'PHARMACY_STAFF', 'PHARMACIST'],
+  '/dashboard/medication-reminders': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'DOCTOR', 'NURSE', 'PHARMACY_STAFF', 'PHARMACIST'],
 
   // Laboratory, Radiology & Diagnostics
-  '/dashboard/lab': ['LAB_STAFF', 'LAB_TECH', 'LAB_TECHNICIAN'],
-  '/dashboard/laboratory': ['LAB_STAFF', 'LAB_TECH', 'LAB_TECHNICIAN'],
+  '/dashboard/lab': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'LAB_STAFF', 'LAB_TECH', 'LAB_TECHNICIAN', 'DOCTOR', 'RADIOLOGIST'],
+  '/dashboard/laboratory': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'LAB_STAFF', 'LAB_TECH', 'LAB_TECHNICIAN', 'DOCTOR', 'RADIOLOGIST'],
   '/dashboard/blood-bank': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'LAB_STAFF', 'LAB_TECH', 'EXECUTIVE'],
-  '/dashboard/radiology': ['RADIOLOGIST'],
+  '/dashboard/radiology': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'RADIOLOGIST', 'DOCTOR', 'LAB_STAFF'],
 
   // Doctor Station & Clinical Consultations
   '/dashboard/doctors': ['DOCTOR', 'HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'EXECUTIVE'],
@@ -61,36 +62,38 @@ const ROUTE_PERMISSIONS: Record<string, string[]> = {
   '/dashboard/telemedicine': ['DOCTOR', 'HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'EXECUTIVE'],
   '/dashboard/clinical': ['DOCTOR', 'HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'EXECUTIVE'],
   '/dashboard/copilot': ['DOCTOR', 'HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'EXECUTIVE', 'NURSE'],
-  '/dashboard/ot': ['DOCTOR', 'NURSE'],
-  '/dashboard/icu': ['DOCTOR', 'NURSE', 'WARD_MANAGER'],
+  '/dashboard/ot': ['DOCTOR', 'NURSE', 'HOSPITAL_ADMIN', 'ADMIN'],
+  '/dashboard/icu': ['DOCTOR', 'NURSE', 'WARD_MANAGER', 'HOSPITAL_ADMIN', 'ADMIN'],
 
   // Nursing Care & Emergency
+  '/dashboard/nursing/mar': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'NURSE', 'WARD_MANAGER'],
   '/dashboard/nursing': ['NURSE'],
-  '/dashboard/nursing/mar': ['NURSE'],
-  '/dashboard/emergency': ['EMERGENCY_STAFF', 'EMS_OPERATOR'],
+  '/dashboard/emergency': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'NURSE', 'DOCTOR', 'EMERGENCY_STAFF', 'EMS_OPERATOR'],
 
   // Health Score & Family Doctor Station
-  '/dashboard/health-score': ['DOCTOR', 'HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'EXECUTIVE', 'NURSE', 'RECEPTIONIST'],
+  '/dashboard/health-score': ['DOCTOR', 'HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'EXECUTIVE', 'NURSE', 'RECEPTIONIST', 'WARD_MANAGER'],
   '/dashboard/family-doctor': ['DOCTOR', 'HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'EXECUTIVE'],
-  '/dashboard/patients/digital-twin': ['DOCTOR', 'HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'EXECUTIVE'],
+  '/dashboard/patients/digital-twin': ['DOCTOR', 'HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'EXECUTIVE', 'NURSE', 'WARD_MANAGER'],
 
   // Appointment Booking, Patients, Admissions & Front Desk
   '/dashboard/appointments': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'RECEPTIONIST', 'DOCTOR', 'EXECUTIVE'],
-  '/dashboard/patients': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'BILLING_STAFF', 'EXECUTIVE'],
-  '/dashboard/admissions': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'RECEPTIONIST', 'NURSE', 'WARD_MANAGER', 'EXECUTIVE'],
-  '/dashboard/hospital/beds': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'RECEPTIONIST', 'NURSE', 'WARD_MANAGER', 'EXECUTIVE'],
+  '/dashboard/patients': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'WARD_MANAGER', 'BILLING_STAFF', 'INSURANCE_COORDINATOR', 'RADIOLOGIST', 'LAB_STAFF', 'EXECUTIVE'],
+  '/dashboard/admissions': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'RECEPTIONIST', 'DOCTOR', 'NURSE', 'WARD_MANAGER', 'EXECUTIVE'],
+  '/dashboard/hospital/beds': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'DOCTOR', 'RECEPTIONIST', 'NURSE', 'WARD_MANAGER', 'EMERGENCY_STAFF', 'EXECUTIVE'],
   '/dashboard/hospital': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'EXECUTIVE'],
-  '/dashboard/nearby-hospitals': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'EMS_OPERATOR', 'AMBULANCE_DRIVER', 'EXECUTIVE'],
+  '/dashboard/nearby-hospitals': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'EMS_OPERATOR', 'AMBULANCE_DRIVER', 'EXECUTIVE'],
   '/dashboard/bed-bookings': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'RECEPTIONIST', 'WARD_MANAGER', 'NURSE', 'EXECUTIVE'],
   '/dashboard/opd': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'RECEPTIONIST', 'DOCTOR', 'EXECUTIVE'],
   '/dashboard/reception': ['RECEPTIONIST'],
-  '/dashboard/ward-manager': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'WARD_MANAGER', 'EXECUTIVE'],
+  '/dashboard/ward-manager': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'WARD_MANAGER', 'NURSE', 'EXECUTIVE'],
   '/dashboard/queue': ['RECEPTIONIST'],
   '/dashboard/triage': ['RECEPTIONIST', 'NURSE', 'EMERGENCY_STAFF'],
-  '/dashboard/emergency-ambulance': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'AMBULANCE_DRIVER', 'EMS_OPERATOR', 'EXECUTIVE'],
+  '/dashboard/emergency-ambulance': ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'DOCTOR', 'NURSE', 'AMBULANCE_DRIVER', 'EMS_OPERATOR', 'EMERGENCY_STAFF', 'EXECUTIVE'],
   '/dashboard/ambulance': ['AMBULANCE_DRIVER', 'EMS_OPERATOR'],
   '/dashboard/ems': ['AMBULANCE_DRIVER', 'EMS_OPERATOR'],
 };
+
+const SORTED_ROUTE_PREFIXES = Object.keys(ROUTE_PERMISSIONS).sort((a, b) => b.length - a.length);
 
 const STANDALONE_WORKSTATIONS = [
   '/dashboard/reception',
@@ -104,9 +107,15 @@ const STANDALONE_WORKSTATIONS = [
   '/dashboard/radiology',
 ];
 
-function isStandaloneWorkstation(path?: string | null): boolean {
+function isStandaloneWorkstation(path?: string | null, role?: string | null): boolean {
   if (!path) return false;
-  if (path === '/dashboard/pharmacy/forecasting') return false;
+  if (path === '/dashboard/pharmacy/forecasting' || path === '/dashboard/pharmacy/prescriptions' || path === '/dashboard/nursing/mar') {
+    return false;
+  }
+  // Keep the persistent Admin/Super-Admin shell mounted across all operational pages
+  if (role && ['HOSPITAL_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'MEDINEXA_ADMIN', 'EXECUTIVE'].includes(role)) {
+    return false;
+  }
   return STANDALONE_WORKSTATIONS.some(
     (prefix) => path === prefix || path.startsWith(`${prefix}/`),
   );
@@ -116,6 +125,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const router = useRouter();
   const pathname = usePathname();
   const [isAuthorized, setIsAuthorized] = useState<boolean | null>(null);
+  const [activeRole, setActiveRole] = useState<string | null>(null);
 
   useEffect(() => {
     // 1. Check for authentication token
@@ -143,6 +153,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
 
     const normalizedRole = normalizeRoleCode(roleCode);
+    setActiveRole(normalizedRole);
 
     // 3. STRICT PATIENT ISOLATION:
     // Patients must NEVER access any /dashboard/* screen.
@@ -213,7 +224,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     // Impersonation and unauthorized navigation are strictly blocked and redirected
     // to the authenticated user's own single authorized portal.
     if (pathname && pathname !== '/dashboard') {
-      const matchedPrefix = Object.keys(ROUTE_PERMISSIONS).find(
+      const matchedPrefix = SORTED_ROUTE_PREFIXES.find(
         (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
       );
 
@@ -224,7 +235,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         if (!hasAccess) {
           setIsAuthorized(false);
           const authorizedPath = getAuthorizedDashboardForRole(normalizedRole);
-          router.replace(authorizedPath);
+          if (authorizedPath && authorizedPath !== pathname) {
+            router.replace(authorizedPath);
+          }
           return;
         }
       }
@@ -246,9 +259,28 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     );
   }
 
-  if (!isAuthorized) return null;
+  if (!isAuthorized) {
+    const fallbackHref = getAuthorizedDashboardForRole(activeRole || 'STAFF');
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#020617] flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 text-center space-y-4 shadow-sm">
+          <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">Access Not Authorized</h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Your current role does not have permission to view this route.
+          </p>
+          <button
+            type="button"
+            onClick={() => router.replace(fallbackHref)}
+            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
+          >
+            Return to Authorized Dashboard
+          </button>
+        </div>
+      </div>
+    );
+  }
 
-  if (isStandaloneWorkstation(pathname)) {
+  if (isStandaloneWorkstation(pathname, activeRole)) {
     return <>{children}</>;
   }
 

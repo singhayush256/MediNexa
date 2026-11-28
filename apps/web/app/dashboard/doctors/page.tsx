@@ -6,8 +6,10 @@ import { DoctorProfileDto, FacilityDto, SpecialtyDto, UserDto, RoleCode } from '
 import { getApiBaseUrl } from '@/lib/api-config';
 import { LogOut } from 'lucide-react';
 import { MediNexaLogo } from '@/components/brand/MediNexaLogo';
+import { useDashboardShell } from '@/components/dashboard/DashboardShellContext';
 
 export default function DoctorsDashboardPage() {
+  const shell = useDashboardShell();
   const [user, setUser] = useState<UserDto | null>(null);
   const [doctors, setDoctors] = useState<DoctorProfileDto[]>([]);
   const [facilities, setFacilities] = useState<FacilityDto[]>([]);
@@ -79,7 +81,8 @@ export default function DoctorsDashboardPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
-      {/* Header Bar */}
+      {/* Header Bar (only when rendered standalone outside DashboardShell) */}
+      {!shell?.inShell && (
       <header className="bg-white border-b border-slate-200">
         <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
           <div className="flex items-center space-x-6">
@@ -126,6 +129,7 @@ export default function DoctorsDashboardPage() {
           </div>
         </div>
       </header>
+      )}
 
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-6 py-10">
