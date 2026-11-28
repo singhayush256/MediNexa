@@ -112,6 +112,13 @@ const HOSPITALS = [
 ];
 
 async function main() {
+  const existingActiveBeds = await prisma.bed.count({ where: { isActive: true } });
+  if (existingActiveBeds > 0) {
+    console.log(`Network inventory already present (${existingActiveBeds} active beds). Skipping onboarding.`);
+    await prisma.$disconnect();
+    return;
+  }
+
   let org = await prisma.organization.findFirst({ where: { code: 'MNX-NET' } });
   if (!org) {
     org = await prisma.organization.findFirst();
@@ -269,7 +276,6 @@ async function main() {
 }
 
 main().catch(async (err) => {
-  console.error(err);
+  console.error('Network hospital onboarding warning:', err?.message || err);
   await prisma.$disconnect();
-  process.exit(1);
 });

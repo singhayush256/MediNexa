@@ -6,7 +6,7 @@
     "build": "nest build",
     "dev": "nest start --watch",
     "start": "nest start",
-    "start:prod": "node dist/main",
+    "start:prod": "node scripts/onboard-network-hospitals.mjs && node dist/main",
     "lint": "eslint \"src/**/*.ts\"",
     "test": "node --test test/**/*.spec.ts",
     "typecheck": "tsc --noEmit"
