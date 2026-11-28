@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { apiFetch } from '@/lib/api-client';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { MediNexaLogo } from '@/components/brand/MediNexaLogo';
+import { useDashboardShell } from '@/components/dashboard/DashboardShellContext';
 import {
   LayoutDashboard,
   Calendar,
@@ -85,6 +86,8 @@ interface Appointment {
 }
 
 export default function AppointmentsPage() {
+  const shell = useDashboardShell();
+  const inShell = !!shell?.inShell;
   const router = useRouter();
   const [user, setUser] = useState<any>(null);
   const [showProfileModal, setShowProfileModal] = useState(false);
@@ -793,8 +796,9 @@ export default function AppointmentsPage() {
   }, [appointments]);
 
   return (
-    <div className="flex h-screen overflow-hidden bg-slate-50 dark:bg-slate-950 font-sans">
-      {/* Left Sidebar */}
+    <div className={inShell ? 'flex min-h-full bg-slate-50 dark:bg-slate-950 font-sans' : 'flex h-screen overflow-hidden bg-slate-50 dark:bg-slate-950 font-sans'}>
+      {/* Left Sidebar (only when rendered standalone outside DashboardShell) */}
+      {!inShell && (
       <aside className="w-64 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col shrink-0 z-20">
         {/* Brand Header */}
         <div className="p-4 border-b border-slate-200 dark:border-slate-800">
@@ -898,10 +902,12 @@ export default function AppointmentsPage() {
           </button>
         </div>
       </aside>
+      )}
 
       {/* Main View Area */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-y-auto">
-        {/* Top Navbar */}
+      <div className={inShell ? 'flex-1 flex flex-col min-w-0' : 'flex-1 flex flex-col min-w-0 overflow-y-auto'}>
+        {/* Top Navbar (only when rendered standalone outside DashboardShell) */}
+        {!inShell && (
         <header className="sticky top-0 z-20 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-6 py-3 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <span className="px-2.5 py-1 bg-teal-500/10 text-teal-600 dark:text-teal-400 text-xs font-black rounded-lg border border-teal-500/20 uppercase tracking-wide">
@@ -939,6 +945,7 @@ export default function AppointmentsPage() {
             </button>
           </div>
         </header>
+        )}
 
         {/* Success Toast */}
         {successToast && (
