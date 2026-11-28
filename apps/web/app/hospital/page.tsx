@@ -19,6 +19,7 @@ import {
   Stethoscope,
   Briefcase,
   ShieldAlert,
+  X,
 } from 'lucide-react';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { Button } from '@/components/ui/Button';
@@ -31,6 +32,7 @@ import { RoleSwitcherModal } from '@/components/ui/RoleSwitcherModal';
 export default function HospitalPortalGatewayPage() {
   const router = useRouter();
   const [showDemoModal, setShowDemoModal] = useState(false);
+  const [showLoginModal, setShowLoginModal] = useState(false);
 
   // Credentials
   const [identifier, setIdentifier] = useState('');
@@ -87,11 +89,13 @@ export default function HospitalPortalGatewayPage() {
     userInteractedRef.current = true;
     setIdentifier(id);
     setPassword(pwd);
-    if (identifierInputRef.current) identifierInputRef.current.value = id;
-    if (passwordInputRef.current) passwordInputRef.current.value = pwd;
     setError(null);
     setSuccess(`Loaded credentials for ${id}! Click "Sign In" or press Enter.`);
-    formCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setShowLoginModal(true);
+    setTimeout(() => {
+      if (identifierInputRef.current) identifierInputRef.current.value = id;
+      if (passwordInputRef.current) passwordInputRef.current.value = pwd;
+    }, 50);
   };
 
   // Automatic Workspace Redirection Helper
@@ -296,8 +300,8 @@ export default function HospitalPortalGatewayPage() {
             <button
               type="button"
               onClick={() => {
-                formCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                identifierInputRef.current?.focus();
+                setShowLoginModal(true);
+                setTimeout(() => identifierInputRef.current?.focus(), 50);
               }}
               className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white dark:text-slate-900 text-white font-bold text-xs transition shadow-xs cursor-pointer"
             >
@@ -307,7 +311,7 @@ export default function HospitalPortalGatewayPage() {
         </div>
       </header>
 
-      {/* Main Container — Portal 1 Centered Hero + Below-the-Fold Workspace Cards */}
+      {/* Main Container — Portal 1 Centered Hero + Feature Cards */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16">
         {/* Centered Hero Section (Matching Portal 1) */}
         <div className="text-center max-w-3xl mx-auto space-y-4">
@@ -333,8 +337,8 @@ export default function HospitalPortalGatewayPage() {
               size="lg"
               icon={<ArrowRight className="w-4 h-4" />}
               onClick={() => {
-                formCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                identifierInputRef.current?.focus();
+                setShowLoginModal(true);
+                setTimeout(() => identifierInputRef.current?.focus(), 50);
               }}
             >
               Sign In to Hospital Portal
@@ -356,9 +360,24 @@ export default function HospitalPortalGatewayPage() {
           </div>
         </div>
 
-        {/* Centered Secure Staff Authentication Card */}
-        <div className="mt-12 max-w-lg mx-auto w-full">
-          <div ref={formCardRef} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-xl">
+        {/* Sign-In Modal (Only shown when clicking Sign In or Auto-Fill) */}
+        {showLoginModal && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 overflow-y-auto"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowLoginModal(false);
+            }}
+          >
+            <div className="max-w-lg w-full my-8 relative">
+              <div ref={formCardRef} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl relative max-h-[90vh] overflow-y-auto">
+                <button
+                  type="button"
+                  onClick={() => setShowLoginModal(false)}
+                  aria-label="Close sign in dialog"
+                  className="absolute right-4 top-4 p-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               <div className="text-center mb-6">
                 <div className="w-12 h-12 rounded-2xl bg-purple-50 dark:bg-purple-950/60 border border-purple-200 dark:border-purple-800 flex items-center justify-center text-purple-600 dark:text-purple-400 mx-auto mb-3 shadow-xs">
                   <Building2 className="w-6 h-6" />
@@ -654,8 +673,10 @@ export default function HospitalPortalGatewayPage() {
                   Are you a patient? <span className="text-purple-600 dark:text-purple-400 font-bold hover:underline">Go to Patient Portal →</span>
                 </Link>
               </div>
+              </div>
             </div>
-        </div>
+          </div>
+        )}
 
         {/* Hospital Portal Feature & Governance Cards Grid (Matching Portal 1 Grid Style) */}
         <div className="mt-16 grid grid-cols-1 md:grid-cols-3 gap-6">
