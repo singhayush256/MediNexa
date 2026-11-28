@@ -63,6 +63,7 @@ import { MediNexaLogo } from '@/components/brand/MediNexaLogo';
 import { DEMO_PATIENT_ACCOUNTS, DemoPatientAccount } from '@/lib/demo-patients';
 import { io } from 'socket.io-client';
 import { AdmissionsBedsModule } from '@/components/reception/AdmissionsBedsModule';
+import { NetworkBedAvailabilityWidget } from '@/components/dashboard/NetworkBedAvailabilityWidget';
 import {
   matchGlobalPatient,
   registerPatientAtHospital,
@@ -2141,6 +2142,13 @@ export default function ReceptionMasterDashboardPage() {
                   </button>
                 </div>
               </div>
+
+              <NetworkBedAvailabilityWidget
+                title="Live Network Bed Availability"
+                subtitle="Authoritative real-time bed inventory for front-desk admission & allocation"
+                manageHref="/dashboard/hospital/beds"
+                manageLabel="Open Bed Grid"
+              />
 
               {/* 10 Operational KPI Cards (#6 Specification) */}
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">

@@ -51,6 +51,7 @@ import {
   LiveBedData,
   isUnregisteredBedInventory,
   fetchLiveBedAvailability,
+  subscribeNetworkBedAvailability,
 } from '@/lib/bed-availability';
 import { io, Socket } from 'socket.io-client';
 
@@ -344,47 +345,17 @@ export default function PatientPortalDashboard() {
     };
     window.addEventListener('medinexa:telemetry:updated', handleTelemetryUpdate);
 
-    // 3. WebSocket connection for cross-device real-time sync
-    const wsUrl = apiUrl.replace(/\/api\/v1$/, '');
-    let socket: Socket | null = null;
-    try {
-      socket = io(`${wsUrl}/events`, {
-        transports: ['websocket', 'polling'],
-        reconnectionAttempts: 3,
-      });
-
-      socket.on('bed.status.changed', () => {
-        fetchLiveBedStats();
-        fetchActiveAdmission();
-      });
-
-      socket.on('bed.occupancy.updated', () => {
-        fetchLiveBedStats();
-      });
-
-      socket.on('bed.transfer.completed', () => {
-        fetchLiveBedStats();
-        fetchActiveAdmission();
-      });
-
-      socket.on('admission.created', () => {
-        fetchLiveBedStats();
-        fetchActiveAdmission();
-      });
-
-      socket.on('admission.discharged', () => {
-        fetchLiveBedStats();
-        fetchActiveAdmission();
-      });
-    } catch (e) {
-      console.warn('WebSocket connection fallback to polling in portal');
-    }
+    // 3. Authenticated WebSocket + BroadcastChannel + Window sync for cross-device real-time sync
+    const unsubNetwork = subscribeNetworkBedAvailability(apiUrl, () => {
+      fetchLiveBedStats();
+      fetchActiveAdmission();
+    });
 
     return () => {
       clearInterval(interval);
       if (bc) bc.close();
       window.removeEventListener('medinexa:telemetry:updated', handleTelemetryUpdate);
-      if (socket) socket.disconnect();
+      unsubNetwork();
     };
   }, [apiUrl, fetchLiveBedStats, fetchActiveAdmission]);
 

@@ -1,3 +1,4 @@
+import { io, Socket } from 'socket.io-client';
 import { fetchWithTimeout } from './api-config';
 
 export interface DepartmentStatus {
@@ -20,6 +21,7 @@ export interface FacilityBedCard {
   occupiedBeds: number;
   reservedBeds?: number;
   cleaningBeds?: number;
+  maintenanceBeds?: number;
   inventoryRegistered?: boolean;
   availabilityStatus?: string;
   icuBeds?: number;
@@ -43,6 +45,7 @@ export interface LiveBedData {
   availableBeds: number;
   reservedBeds?: number;
   cleaningBeds?: number;
+  maintenanceBeds?: number;
   inventoryRegistered?: boolean;
   availabilityStatus?: string;
   occupancyRate: number;
@@ -70,7 +73,7 @@ export function isUnregisteredBedInventory(
 /**
  * Checks if a stored token is a real, non-expired JWT (skipping client-only demo tokens).
  */
-function getOptionalValidJwt(): string | null {
+export function getOptionalValidJwt(): string | null {
   if (typeof window === 'undefined') return null;
   const rawToken =
     localStorage.getItem('medinexa_token') ||
@@ -120,11 +123,13 @@ function unwrapBedAvailabilityPayload(json: any): LiveBedData {
 }
 
 /**
- * Shared loader for GET /bed-availability/live used by both Patient Dashboard and Live Beds page.
+ * Shared loader for GET /bed-availability/live used across Patient, Doctor, Receptionist, Nurse, Hospital Admin, and Super Admin portals.
  * Sends clean requests without stale/demo tokens and recovers if an auth header causes 401/403 on this public route.
  */
-export async function fetchLiveBedAvailability(apiUrl: string): Promise<LiveBedData> {
-  const endpoint = `${apiUrl}/bed-availability/live`;
+export async function fetchLiveBedAvailability(apiUrl: string, facilityId?: string): Promise<LiveBedData> {
+  const endpoint = facilityId
+    ? `${apiUrl}/bed-availability/live?facilityId=${encodeURIComponent(facilityId)}`
+    : `${apiUrl}/bed-availability/live`;
   const validJwt = getOptionalValidJwt();
 
   let res = await fetchWithTimeout(
@@ -147,5 +152,69 @@ export async function fetchLiveBedAvailability(apiUrl: string): Promise<LiveBedD
 
   const json = await res.json();
   return unwrapBedAvailabilityPayload(json);
+}
+
+/**
+ * Subscribes to real-time network-wide bed availability updates via authenticated WebSocket,
+ * BroadcastChannel, and custom window events.
+ */
+export function subscribeNetworkBedAvailability(
+  apiUrl: string,
+  onUpdate: () => void,
+  onConnectionChange?: (connected: boolean) => void,
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+
+  let bc: BroadcastChannel | null = null;
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      bc = new BroadcastChannel('medinexa_telemetry_channel');
+      bc.onmessage = (msg) => {
+        if (msg.data?.type === 'TELEMETRY_UPDATED') {
+          onUpdate();
+        }
+      };
+    }
+  } catch {
+    // BroadcastChannel unavailable
+  }
+
+  const handleWindowEvent = () => onUpdate();
+  window.addEventListener('medinexa:telemetry:updated', handleWindowEvent);
+
+  const wsUrl = apiUrl.replace(/\/api\/v1$/, '');
+  const validJwt = getOptionalValidJwt();
+  let socket: Socket | null = null;
+  try {
+    socket = io(`${wsUrl}/events`, {
+      transports: ['websocket', 'polling'],
+      reconnectionAttempts: 5,
+      ...(validJwt ? { auth: { token: validJwt } } : {}),
+    });
+
+    socket.on('connect', () => {
+      onConnectionChange?.(true);
+      socket?.emit('join_network_bed_availability');
+    });
+
+    socket.on('disconnect', () => {
+      onConnectionChange?.(false);
+    });
+
+    socket.on('network.bed.availability.updated', onUpdate);
+    socket.on('bed.status.changed', onUpdate);
+    socket.on('bed.occupancy.updated', onUpdate);
+    socket.on('bed.transfer.completed', onUpdate);
+    socket.on('admission.created', onUpdate);
+    socket.on('admission.discharged', onUpdate);
+  } catch {
+    // Fallback to polling
+  }
+
+  return () => {
+    if (bc) bc.close();
+    window.removeEventListener('medinexa:telemetry:updated', handleWindowEvent);
+    if (socket) socket.disconnect();
+  };
 }
 

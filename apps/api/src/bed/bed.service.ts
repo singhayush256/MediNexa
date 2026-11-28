@@ -1214,6 +1214,7 @@ export class BedService {
         let facOcc = status.occupiedBeds;
         let facRes = 0;
         let facClean = 0;
+        let facMaint = 0;
         if (facGroups.length > 0) {
           facTotal = 0;
           facAvail = 0;
@@ -1225,6 +1226,7 @@ export class BedService {
             else if (g.status === BedStatus.OCCUPIED) facOcc += c;
             else if (g.status === BedStatus.RESERVED) facRes += c;
             else if (g.status === BedStatus.CLEANING) facClean += c;
+            else if (g.status === BedStatus.MAINTENANCE) facMaint += c;
           }
         }
 
@@ -1251,6 +1253,7 @@ export class BedService {
           availableBeds: facAvail,
           reservedBeds: facRes,
           cleaningBeds: facClean,
+          maintenanceBeds: facMaint,
           inventoryRegistered: facTotal > 0,
           availabilityStatus: facTotal === 0 ? 'BED_INVENTORY_NOT_REGISTERED' : 'LIVE_VERIFIED',
           occupancyRate,
@@ -1328,6 +1331,11 @@ export class BedService {
       });
     }
 
+    const activeFacilityIds = new Set(allFacilities.map((f) => f.id));
+    allStatuses = allStatuses.filter((s) =>
+      s.facility?.status ? s.facility.status === 'ACTIVE' : activeFacilityIds.has(s.facilityId),
+    );
+
     if (search && search.trim()) {
       const q = search.trim().toLowerCase();
       allStatuses = allStatuses.filter(
@@ -1345,6 +1353,7 @@ export class BedService {
         availableBeds: 0,
         reservedBeds: 0,
         cleaningBeds: 0,
+        maintenanceBeds: 0,
         occupancyRate: 0,
         inventoryRegistered: false,
         status: 'UNREGISTERED',
@@ -1359,7 +1368,7 @@ export class BedService {
       };
     }
 
-    // Query real physical Bed counts by status (AVAILABLE, RESERVED, OCCUPIED, CLEANING) per facility
+    // Query real physical Bed counts by status (AVAILABLE, RESERVED, OCCUPIED, CLEANING, MAINTENANCE) per active facility
     const bedStatusGroups = await this.prisma.bed
       .groupBy({
         by: ['facilityId', 'status'],
@@ -1368,15 +1377,17 @@ export class BedService {
       })
       .catch(() => [] as Array<{ facilityId: string; status: BedStatus; _count: { _all: number } }>);
 
-    const statusCountMap = new Map<string, { available: number; reserved: number; occupied: number; cleaning: number; total: number }>();
+    const statusCountMap = new Map<string, { available: number; reserved: number; occupied: number; cleaning: number; maintenance: number; total: number }>();
     for (const grp of bedStatusGroups) {
-      const entry = statusCountMap.get(grp.facilityId) || { available: 0, reserved: 0, occupied: 0, cleaning: 0, total: 0 };
+      if (activeFacilityIds.size > 0 && !activeFacilityIds.has(grp.facilityId)) continue;
+      const entry = statusCountMap.get(grp.facilityId) || { available: 0, reserved: 0, occupied: 0, cleaning: 0, maintenance: 0, total: 0 };
       const count = grp._count._all || 0;
       entry.total += count;
       if (grp.status === BedStatus.AVAILABLE) entry.available += count;
       else if (grp.status === BedStatus.RESERVED) entry.reserved += count;
       else if (grp.status === BedStatus.OCCUPIED) entry.occupied += count;
       else if (grp.status === BedStatus.CLEANING) entry.cleaning += count;
+      else if (grp.status === BedStatus.MAINTENANCE) entry.maintenance += count;
       statusCountMap.set(grp.facilityId, entry);
     }
 
@@ -1385,6 +1396,7 @@ export class BedService {
     const occupiedBeds = allStatuses.reduce((sum, s) => sum + (statusCountMap.get(s.facilityId)?.occupied ?? s.occupiedBeds), 0);
     const reservedBeds = allStatuses.reduce((sum, s) => sum + (statusCountMap.get(s.facilityId)?.reserved ?? 0), 0);
     const cleaningBeds = allStatuses.reduce((sum, s) => sum + (statusCountMap.get(s.facilityId)?.cleaning ?? 0), 0);
+    const maintenanceBeds = allStatuses.reduce((sum, s) => sum + (statusCountMap.get(s.facilityId)?.maintenance ?? 0), 0);
     const icuTotal = allStatuses.reduce((sum, s) => sum + s.icuBeds, 0);
     const icuAvail = allStatuses.reduce((sum, s) => sum + s.icuAvailable, 0);
     const genTotal = allStatuses.reduce((sum, s) => sum + s.generalBeds, 0);
@@ -1410,6 +1422,7 @@ export class BedService {
       availableBeds,
       reservedBeds,
       cleaningBeds,
+      maintenanceBeds,
       occupancyRate,
       inventoryRegistered: totalBeds > 0,
       status: totalBeds === 0 ? 'UNREGISTERED' : indicator === 'green' ? 'AVAILABLE' : indicator === 'yellow' ? 'LIMITED' : 'FULL',
@@ -1452,6 +1465,7 @@ export class BedService {
         const facOcc = real ? real.occupied : s.occupiedBeds;
         const facRes = real ? real.reserved : 0;
         const facClean = real ? real.cleaning : 0;
+        const facMaint = real ? real.maintenance : 0;
         return {
           id: s.facilityId,
           facilityId: s.facilityId,
@@ -1463,6 +1477,7 @@ export class BedService {
           occupiedBeds: facOcc,
           reservedBeds: facRes,
           cleaningBeds: facClean,
+          maintenanceBeds: facMaint,
           inventoryRegistered: facTotal > 0,
           availabilityStatus: facTotal > 0 ? 'LIVE_VERIFIED' : 'BED_INVENTORY_NOT_REGISTERED',
           icuBeds: s.icuBeds,

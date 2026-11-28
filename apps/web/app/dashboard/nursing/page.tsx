@@ -27,6 +27,7 @@ import { triggerLiveBedDischarge, subscribeTelemetry } from '@/lib/realtime-tele
 import { useAuthenticatedUser, logoutUser } from '@/lib/auth-session';
 import { WorkstationProfileModal } from '@/components/portal/WorkstationProfileModal';
 import { WorkstationSettingsModal } from '@/components/portal/WorkstationSettingsModal';
+import { NetworkBedAvailabilityWidget } from '@/components/dashboard/NetworkBedAvailabilityWidget';
 
 interface AdmissionItem {
   id: string;
@@ -370,6 +371,12 @@ export default function NursingStationCommandDashboardPage() {
 
         {/* Station Main Content */}
         <main className="p-6 md:p-8 max-w-7xl w-full mx-auto space-y-6 flex-1">
+          <NetworkBedAvailabilityWidget
+            title="Network & Ward Live Bed Availability"
+            subtitle="Shared real-time physical bed availability synced across all stations"
+            manageHref="/dashboard/hospital/beds"
+            manageLabel="Live Bed Map"
+          />
           {/* Action Success Alert */}
           {actionSuccessMsg && (
             <div className="p-4 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-500/40 text-emerald-800 dark:text-emerald-200 rounded-2xl flex items-center justify-between shadow-sm animate-in fade-in slide-in-from-top-2">

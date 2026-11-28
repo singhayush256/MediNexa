@@ -21,6 +21,7 @@ import {
 import Patient360Drawer from '@/components/Patient360Drawer';
 import { LogOut } from 'lucide-react';
 import { subscribeTelemetry } from '@/lib/realtime-telemetry';
+import { NetworkBedAvailabilityWidget } from '@/components/dashboard/NetworkBedAvailabilityWidget';
 
 export default function DoctorClinicalDashboardPage() {
   const [encounters, setEncounters] = useState<ClinicalEncounterDto[]>([]);
@@ -1100,6 +1101,16 @@ export default function DoctorClinicalDashboardPage() {
           </div>
         )}
 
+
+        {/* Shared Network Live Bed Availability Widget */}
+        <div className="mb-6">
+          <NetworkBedAvailabilityWidget
+            title="MediNexa Network Live Bed Availability"
+            subtitle="Real-time bed capacity across active network hospitals"
+            manageHref="/dashboard/hospital/beds"
+            manageLabel="Live Bed Grid"
+          />
+        </div>
 
         {/* Patient Risk Monitoring & Guardian Telemetry Widget */}
         <div className="mb-8 bg-white border border-slate-200/80 rounded-2xl p-6 shadow-sm">

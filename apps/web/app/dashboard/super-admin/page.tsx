@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { DashboardNav } from '@/components/dashboard/DashboardNav';
 import { DashboardSidebar } from '@/components/dashboard/DashboardSidebar';
+import { NetworkBedAvailabilityWidget } from '@/components/dashboard/NetworkBedAvailabilityWidget';
 import { Button, Card, CardHeader, CardTitle, CardDescription, CardContent, StatCard } from '@/components/ui';
 import { getApiBaseUrl } from '@/lib/api-config';
 
@@ -326,6 +327,15 @@ export default function SuperAdminPortalPage() {
               icon={<Activity className="w-5 h-5 text-teal-500" />}
             />
           </div>
+
+          {/* Network-Wide Live Bed Availability & Hospital Inventory Breakdown */}
+          <NetworkBedAvailabilityWidget
+            title="Global Network Live Bed Availability"
+            subtitle="Authoritative database aggregate across all active MediNexa hospital tenants"
+            showFacilityBreakdown={true}
+            manageHref="/dashboard/hospital/beds"
+            manageLabel="Inspect Bed Grid"
+          />
 
           {/* System Infrastructure Telemetry Bar */}
           <div className="p-5 bg-slate-900 text-white rounded-3xl border border-slate-800 shadow-xl flex flex-wrap items-center justify-between gap-4">

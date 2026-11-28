@@ -32,6 +32,7 @@ import {
   DepartmentStatus,
   isUnregisteredBedInventory,
   fetchLiveBedAvailability,
+  subscribeNetworkBedAvailability,
 } from '@/lib/bed-availability';
 
 export default function LiveBedAvailabilityPage() {
@@ -106,43 +107,13 @@ export default function LiveBedAvailabilityPage() {
     };
     window.addEventListener('medinexa:telemetry:updated', handleTelemetryEvent);
 
-    // 3. Backend WebSocket
-    const wsUrl = apiUrl.replace(/\/api\/v1$/, '');
-    let socket: Socket | null = null;
-    try {
-      socket = io(`${wsUrl}/events`, {
-        transports: ['websocket', 'polling'],
-        reconnectionAttempts: 5,
-      });
-
-      socket.on('connect', () => {
-        setIsLiveConnected(true);
-      });
-
-      socket.on('disconnect', () => {
-        setIsLiveConnected(false);
-      });
-
-      // Universal live sync: Whenever any bed changes status anywhere in the hospital system
-      socket.on('bed.status.changed', () => {
-        fetchLiveBeds();
-      });
-
-      socket.on('bed.occupancy.updated', () => {
-        fetchLiveBeds();
-      });
-
-      socket.on('bed.transfer.completed', () => {
-        fetchLiveBeds();
-      });
-    } catch (e) {
-      console.warn('WebSocket connection fallback to timer-based polling');
-    }
+    // 3. Backend WebSocket + BroadcastChannel + Window sync
+    const unsubNetwork = subscribeNetworkBedAvailability(apiUrl, fetchLiveBeds, setIsLiveConnected);
 
     return () => {
       if (bc) bc.close();
       window.removeEventListener('medinexa:telemetry:updated', handleTelemetryEvent);
-      if (socket) socket.disconnect();
+      unsubNetwork();
     };
   }, [apiUrl, fetchLiveBeds]);
 

@@ -114,6 +114,9 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
       if (user.facilityId) {
         client.join(`facility_${user.facilityId}`);
       }
+      // All authenticated MediNexa users (new, existing, patient, doctor, nurse, receptionist, admins)
+      // join the shared PHI-free network bed availability room.
+      client.join('network_bed_availability');
     } else if (process.env.NODE_ENV === 'production') {
       this.logger.warn(`[WEBSOCKET AUTH] Disconnecting unauthenticated WebSocket client ${client.id}`);
       client.disconnect(true);
@@ -197,9 +200,45 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
     }
   }
 
+  @SubscribeMessage('join_network_bed_availability')
+  handleJoinNetworkBedAvailability(@ConnectedSocket() client: Socket) {
+    const user = (client as any).user || this.extractAndVerifyUser(client);
+    const isProduction = process.env.NODE_ENV === 'production';
+    if (user || !isProduction) {
+      client.join('network_bed_availability');
+    }
+  }
+
+  private emitNetworkBedAvailabilityUpdated(eventType: string, facilityId?: string, stats?: any) {
+    if (!this.server) return;
+    // Sanitized PHI-free network aggregate broadcast for all eligible connected users
+    const sanitizedStats = stats
+      ? {
+          facilityId: stats.facilityId || facilityId,
+          totalBeds: stats.totalBeds,
+          occupiedBeds: stats.occupiedBeds,
+          availableBeds: stats.availableBeds,
+          reservedBeds: stats.reservedBeds,
+          cleaningBeds: stats.cleaningBeds,
+          maintenanceBeds: stats.maintenanceBeds,
+          inventoryRegistered: stats.inventoryRegistered,
+          occupancyRate: stats.occupancyRate,
+          status: stats.status,
+          lastUpdated: stats.lastUpdated,
+        }
+      : undefined;
+    this.server.to('network_bed_availability').emit('network.bed.availability.updated', {
+      eventType,
+      facilityId: facilityId || null,
+      stats: sanitizedStats,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
   emitBedStatusChanged(event: BedStatusChangedEvent) {
     if (this.server && event.facilityId) {
       this.server.to(`facility_${event.facilityId}`).emit('bed.status.changed', event);
+      this.emitNetworkBedAvailabilityUpdated('bed.status.changed', event.facilityId);
     }
   }
 
@@ -207,6 +246,7 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
     if (this.server && facilityId) {
       const payload = { facilityId, stats, timestamp: new Date().toISOString() };
       this.server.to(`facility_${facilityId}`).emit('bed.occupancy.updated', payload);
+      this.emitNetworkBedAvailabilityUpdated('bed.occupancy.updated', facilityId, stats);
     }
   }
 
@@ -219,6 +259,7 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
       if (transferData.patientUserId) {
         this.server.to(`user_${transferData.patientUserId}`).emit('bed.transfer.completed', payload);
       }
+      this.emitNetworkBedAvailabilityUpdated('bed.transfer.completed', transferData.facilityId);
     }
   }
 
@@ -231,6 +272,7 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
       if (bookingData.patientUserId) {
         this.server.to(`user_${bookingData.patientUserId}`).emit('bed.booking.created', payload);
       }
+      this.emitNetworkBedAvailabilityUpdated('bed.booking.created', bookingData.facilityId);
     }
   }
 
@@ -243,6 +285,7 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
       if (admissionData.patientUserId) {
         this.server.to(`user_${admissionData.patientUserId}`).emit('admission.created', payload);
       }
+      this.emitNetworkBedAvailabilityUpdated('admission.created', admissionData.facilityId);
     }
   }
 
@@ -255,6 +298,7 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
       if (dischargeData.patientUserId) {
         this.server.to(`user_${dischargeData.patientUserId}`).emit('admission.discharged', payload);
       }
+      this.emitNetworkBedAvailabilityUpdated('admission.discharged', dischargeData.facilityId);
     }
   }
 

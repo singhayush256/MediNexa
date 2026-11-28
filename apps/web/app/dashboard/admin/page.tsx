@@ -32,6 +32,8 @@ import {
   getHospitalStaffList,
 } from '@/lib/hospital-canonical-data';
 import { subscribeTelemetry } from '@/lib/realtime-telemetry';
+import { fetchLiveBedAvailability, subscribeNetworkBedAvailability } from '@/lib/bed-availability';
+import { NetworkBedAvailabilityWidget } from '@/components/dashboard/NetworkBedAvailabilityWidget';
 
 export default function HospitalAdminExecutiveOverviewPage() {
   const [loading, setLoading] = useState(true);
@@ -43,8 +45,8 @@ export default function HospitalAdminExecutiveOverviewPage() {
     totalPatients: 142,
     activeAdmissions: 28,
     todayAppointments: 34,
-    availableBeds: 22,
-    occupiedBeds: 28,
+    availableBeds: 0,
+    occupiedBeds: 0,
     emergencyPatients: 8,
     doctorsOnDuty: 8,
     pendingLabOrders: 7,
@@ -77,10 +79,9 @@ export default function HospitalAdminExecutiveOverviewPage() {
     const apiUrl = getApiBaseUrl();
 
     try {
-      const [bedStats, admStats, staffList] = await Promise.all([
-        fetchWithTimeout(`${apiUrl}/beds/analytics/occupancy`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        }, 5000).then((r) => r.json()).catch(() => null),
+      const targetFac = activeHosp && activeHosp !== 'HOSPITAL_A' ? activeHosp : undefined;
+      const [liveBeds, admStats, staffList] = await Promise.all([
+        fetchLiveBedAvailability(apiUrl, targetFac).catch(() => null),
         fetchWithTimeout(`${apiUrl}/admissions/stats/overview`, {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
         }, 5000).then((r) => r.json()).catch(() => null),
@@ -92,8 +93,8 @@ export default function HospitalAdminExecutiveOverviewPage() {
       setMetrics((prev) => ({
         ...prev,
         ...baseMetrics.kpiCards,
-        occupiedBeds: bedStats?.occupiedBeds || prev.occupiedBeds,
-        availableBeds: bedStats?.availableBeds || prev.availableBeds,
+        occupiedBeds: liveBeds ? liveBeds.occupiedBeds : 0,
+        availableBeds: liveBeds ? liveBeds.availableBeds : 0,
         activeAdmissions: admStats?.activeAdmissionsCount || prev.activeAdmissions,
         doctorsOnDuty: staffList.filter((s) => s.roleCode === 'DOCTOR' && s.status === 'ACTIVE').length || prev.doctorsOnDuty,
       }));
@@ -109,7 +110,11 @@ export default function HospitalAdminExecutiveOverviewPage() {
     const unsub = subscribeTelemetry(() => {
       loadAdminMetrics();
     });
-    return () => unsub();
+    const unsubNetwork = subscribeNetworkBedAvailability(getApiBaseUrl(), loadAdminMetrics);
+    return () => {
+      unsub();
+      unsubNetwork();
+    };
   }, []);
 
   return (
@@ -152,6 +157,14 @@ export default function HospitalAdminExecutiveOverviewPage() {
               </Link>
             </div>
           </div>
+
+          <NetworkBedAvailabilityWidget
+            title="Live Hospital & Network Bed Availability"
+            subtitle="Verified real-time physical bed inventory from database"
+            facilityId={activeHospitalId && activeHospitalId !== 'HOSPITAL_A' ? activeHospitalId : undefined}
+            manageHref="/dashboard/hospital/beds"
+            manageLabel="Manage Beds"
+          />
 
           {/* Section 40: 11 Canonical Executive KPIs */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
