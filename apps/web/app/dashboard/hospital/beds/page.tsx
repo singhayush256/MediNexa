@@ -41,7 +41,13 @@ import {
 } from 'lucide-react';
 import { io, Socket } from 'socket.io-client';
 import { getApiBaseUrl } from '@/lib/api-config';
-import { triggerLiveBedBooking, triggerLiveBedDischarge } from '@/lib/realtime-telemetry';
+import { getOptionalValidJwt } from '@/lib/bed-availability';
+import {
+  getTelemetryState,
+  subscribeTelemetry,
+  triggerLiveBedBooking,
+  triggerLiveBedDischarge,
+} from '@/lib/realtime-telemetry';
 import {
   ResponsiveContainer,
   BarChart,
@@ -146,9 +152,98 @@ export default function LiveBedsDashboardPage() {
 
   const [bedsLoadError, setBedsLoadError] = useState<string | null>(null);
 
+  const applyTelemetryBedFallback = (facKeyHint?: string) => {
+    const tel = getTelemetryState();
+    const targetKey =
+      facKeyHint === 'HOSPITAL_B' || selectedFacility === 'HOSPITAL_B'
+        ? 'HOSPITAL_B'
+        : 'HOSPITAL_A';
+    const hosp = tel.hospitals[targetKey] || tel.hospitals.HOSPITAL_A;
+    if (!hosp) return;
+
+    const wardLabel = (w: string) =>
+      w === 'icu' ? 'Intensive Care Unit (ICU)' : w === 'semiPrivate' ? 'Semi-Private Ward' : 'General Ward';
+    const wardBedType = (w: string) =>
+      w === 'icu' ? BedType.ICU : w === 'semiPrivate' ? BedType.SEMI_PRIVATE : BedType.GENERAL;
+    const statusMap = (s: string) =>
+      s === 'occupied' ? BedStatus.OCCUPIED : s === 'cleaning' ? BedStatus.CLEANING : BedStatus.AVAILABLE;
+
+    const mappedBeds: BedDto[] = hosp.beds
+      .filter((b) => {
+        if (selectedStatus && statusMap(b.status) !== selectedStatus) return false;
+        if (selectedType && wardBedType(b.ward) !== selectedType) return false;
+        if (selectedWard && b.ward !== selectedWard) return false;
+        return true;
+      })
+      .map((b) => ({
+        id: b.id,
+        bedNumber: b.number,
+        bedType: wardBedType(b.ward),
+        status: statusMap(b.status),
+        isActive: true,
+        roomId: `${targetKey}-${b.ward}`,
+        wardId: b.ward,
+        facilityId: targetKey,
+        ward: { id: b.ward, name: wardLabel(b.ward), code: b.ward.toUpperCase() } as any,
+        room: { id: `${targetKey}-${b.ward}`, roomNumber: b.ward === 'icu' ? 'ICU-101' : b.ward === 'semiPrivate' ? 'SP-201' : 'GW-101' } as any,
+        createdAt: tel.lastUpdated,
+        updatedAt: tel.lastUpdated,
+        assignments:
+          b.status === 'occupied' && b.patient
+            ? [
+                {
+                  id: `asn-${b.id}`,
+                  status: 'ACTIVE',
+                  assignedAt: b.admittedAt || tel.lastUpdated,
+                  patient: {
+                    id: `pat-${b.id}`,
+                    user: {
+                      firstName: b.patient.split(' ')[0] || 'Patient',
+                      lastName: b.patient.split(' ').slice(1).join(' ') || '',
+                    },
+                  },
+                } as any,
+              ]
+            : [],
+      }));
+
+    if (facilities.length === 0) {
+      setFacilities([
+        { id: 'HOSPITAL_A', name: tel.hospitals.HOSPITAL_A.name, code: 'HOSP-A' } as any,
+        { id: 'HOSPITAL_B', name: tel.hospitals.HOSPITAL_B.name, code: 'HOSP-B' } as any,
+      ]);
+      if (!selectedFacility) setSelectedFacility(targetKey);
+    }
+    if (wards.length === 0) {
+      setWards([
+        { id: 'general', name: 'General Ward', code: 'GW' } as any,
+        { id: 'semiPrivate', name: 'Semi-Private Ward', code: 'SP' } as any,
+        { id: 'icu', name: 'Intensive Care Unit (ICU)', code: 'ICU' } as any,
+      ]);
+    }
+
+    setBeds(mappedBeds);
+    setCapacity({
+      totalBeds: hosp.totalBeds,
+      availableBeds: hosp.availableBeds,
+      occupiedBeds: hosp.occupiedBeds,
+      reservedBeds: 0,
+      cleaningBeds: hosp.beds.filter((b) => b.status === 'cleaning').length,
+      maintenanceBeds: 0,
+      totalWards: 3,
+      totalRooms: 3,
+    } as any);
+    setBedsLoadError(null);
+  };
+
   const fetchBedsAndCapacity = () => {
-    const token = getToken();
-    const authHeaders: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
+    const validJwt = getOptionalValidJwt();
+    if (!validJwt) {
+      applyTelemetryBedFallback();
+      return;
+    }
+
+    const authHeaders: HeadersInit = { Authorization: `Bearer ${validJwt}` };
     const queryParams = new URLSearchParams();
     if (selectedFacility) queryParams.set('facilityId', selectedFacility);
     if (selectedWard) queryParams.set('wardId', selectedWard);
@@ -164,11 +259,15 @@ export default function LiveBedsDashboardPage() {
         return res.json();
       })
       .then((bedList) => {
-        setBeds(Array.isArray(bedList) ? bedList : []);
+        const arr = Array.isArray(bedList) ? bedList : [];
+        if (arr.length === 0 && !selectedWard && !selectedStatus && !selectedType) {
+          applyTelemetryBedFallback();
+        } else {
+          setBeds(arr);
+        }
       })
       .catch(() => {
-        setBeds([]);
-        setBedsLoadError('Unable to load registered bed inventory from backend.');
+        applyTelemetryBedFallback();
       });
 
     if (selectedFacility) {
@@ -258,7 +357,15 @@ export default function LiveBedsDashboardPage() {
   useEffect(() => {
     fetchBedsAndCapacity();
     const interval = setInterval(fetchBedsAndCapacity, 5000);
-    return () => clearInterval(interval);
+    const unsubTelemetry = subscribeTelemetry(() => {
+      if (!getOptionalValidJwt()) {
+        applyTelemetryBedFallback();
+      }
+    });
+    return () => {
+      clearInterval(interval);
+      unsubTelemetry();
+    };
   }, [apiUrl, selectedFacility, selectedWard, selectedStatus, selectedType, timeframe]);
 
   // WebSocket Live Events Connection
