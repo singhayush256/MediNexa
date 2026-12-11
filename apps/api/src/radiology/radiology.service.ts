@@ -347,8 +347,7 @@ export class RadiologyService {
     }
 
     if (!patientId) {
-      const anyPat = await this.prisma.patientProfile.findFirst();
-      if (anyPat) patientId = anyPat.id;
+      throw new BadRequestException('Cannot create radiology report without a valid patient, study, or order reference.');
     }
 
     const severity = dto.severity || FindingSeverity.NORMAL;
@@ -362,8 +361,8 @@ export class RadiologyService {
         impression: dto.impression,
         recommendation: dto.recommendation || 'Clinical correlation advised.',
         severity,
-        aiPrelimFindings: '[AI PRELIMINARY ANALYSIS] Automated detection complete. Abnormality Score: 85%.',
-        aiAbnormalityScore: 0.85,
+        aiPrelimFindings: null,
+        aiAbnormalityScore: null,
         verified: false,
         isSigned: false,
       },
@@ -433,7 +432,7 @@ export class RadiologyService {
       });
     }
 
-    this.logger.log(`[Radiology RIS] Report #${id} clinically verified and electronically signed by Dr. ${user.firstName || user.email}`);
+    this.logger.log(`[Radiology RIS] Report #${id} clinically verified and electronically signed by User #${user.id}`);
     return updated;
   }
 

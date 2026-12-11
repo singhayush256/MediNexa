@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RoleCode } from '@medinexa/types';
 import { CreateExecutiveAlertDto } from './dto/create-alert.dto';
@@ -283,60 +283,14 @@ export class CommandCenterService {
       orderBy: { createdAt: 'desc' },
     });
 
-    if (alerts.length === 0) {
-      // Seed default auto-alerts if none exist for target facility
-      const facId = targetFacilityId || (await this.prisma.facility.findFirst())?.id;
-      if (facId) {
-        await this.prisma.executiveAlert.createMany({
-          data: [
-            {
-              facilityId: facId,
-              title: 'ICU Bed Occupancy Threshold Alert',
-              description: 'Intensive Coronary Care Unit (ICCU) has reached 90.0% bed occupancy limit.',
-              severity: 'CRITICAL',
-              category: 'OPERATIONAL',
-              status: 'OPEN',
-            },
-            {
-              facilityId: facId,
-              title: 'Critical Lab Results Spike in Emergency',
-              description: 'Multiple STAT cardiac Troponin-I and arterial blood gas (ABG) flags detected.',
-              severity: 'HIGH',
-              category: 'CLINICAL',
-              status: 'OPEN',
-            },
-            {
-              facilityId: facId,
-              title: 'Controlled Substance Stock Verification Notice',
-              description: 'Schedule II Fentanyl Ampoules balance successfully verified with dual-nurse witness sign-off.',
-              severity: 'LOW',
-              category: 'COMPLIANCE',
-              status: 'OPEN',
-            },
-          ],
-        });
-
-        return this.prisma.executiveAlert.findMany({
-          where: { facilityId: facId },
-          include: {
-            facility: { select: { name: true } },
-            acknowledgedBy: { select: { firstName: true, lastName: true } },
-            resolvedBy: { select: { firstName: true, lastName: true } },
-          },
-          orderBy: { createdAt: 'desc' },
-        });
-      }
-    }
-
     return alerts;
   }
 
   async createAlert(dto: CreateExecutiveAlertDto, user: any) {
     this.checkExecutiveAccess(user);
-    let facilityId = dto.facilityId || user.facilityId || user.facility?.id;
+    const facilityId = dto.facilityId || user.facilityId || user.facility?.id;
     if (!facilityId) {
-      const firstFac = await this.prisma.facility.findFirst({ select: { id: true } });
-      facilityId = firstFac?.id;
+      throw new BadRequestException('Facility context is required to create an executive alert.');
     }
     this.checkFacilityIsolation(facilityId!, user);
 

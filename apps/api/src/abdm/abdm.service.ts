@@ -19,7 +19,11 @@ export class AbdmService {
     const userFacilityId = user.facilityId || user.facility?.id;
 
     if (userRole === RoleCode.MEDINEXA_ADMIN) {
-      return requestedFacilityId || userFacilityId || '95001a7a-3a65-4fb4-85ad-c0cf7e7d2fa8';
+      const resolved = requestedFacilityId || userFacilityId;
+      if (!resolved) {
+        throw new BadRequestException('Facility ID is required for ABDM operations.');
+      }
+      return resolved;
     }
 
     if (!userFacilityId) {
@@ -85,22 +89,34 @@ export class AbdmService {
       ? dto.abhaAddress.toLowerCase()
       : `${dto.abhaAddress.toLowerCase()}@abdm`;
 
+    const hasOfficialAbdmGateway = Boolean(
+      process.env.ABDM_BASE_URL?.trim() &&
+      process.env.ABDM_CLIENT_ID?.trim() &&
+      process.env.ABDM_CLIENT_SECRET?.trim(),
+    );
+
+    if (process.env.NODE_ENV === 'production' && !hasOfficialAbdmGateway) {
+      throw new BadRequestException(
+        'Official NHA ABDM gateway credentials are not configured; production ABHA verification is disabled.',
+      );
+    }
+
     const abhaProfile = await this.prisma.abhaProfile.upsert({
       where: { patientId: patient.id },
       update: {
         abhaNumber: formattedAbhaNumber,
         abhaAddress: formattedAbhaAddress,
         mobile: dto.mobile || patient.user.phone || null,
-        linked: true,
-        verifiedAt: new Date(),
+        linked: hasOfficialAbdmGateway,
+        verifiedAt: hasOfficialAbdmGateway ? new Date() : null,
       },
       create: {
         patientId: patient.id,
         abhaNumber: formattedAbhaNumber,
         abhaAddress: formattedAbhaAddress,
         mobile: dto.mobile || patient.user.phone || null,
-        linked: true,
-        verifiedAt: new Date(),
+        linked: hasOfficialAbdmGateway,
+        verifiedAt: hasOfficialAbdmGateway ? new Date() : null,
       },
     });
 
@@ -110,13 +126,16 @@ export class AbdmService {
         facilityId,
         patientId: patient.id,
         action: 'ABHA_LINKED',
-        details: `Linked ABHA Number: ${formattedAbhaNumber} (${formattedAbhaAddress}) to Patient: ${patient.user.firstName} ${patient.user.lastName}`,
+        details: `Linked ABHA ending in ${cleanAbhaNumber.slice(-4)} to Patient #${patient.id} (mode=${hasOfficialAbdmGateway ? 'OFFICIAL_ABDM' : 'SANDBOX_FORMAT_ONLY'})`,
         performedBy: user.id,
       },
     });
 
-    this.logger.log(`[ABDM] ABHA ${formattedAbhaNumber} linked to Patient #${patient.id}`);
-    return abhaProfile;
+    this.logger.log(`[ABDM] ABHA ending in ${cleanAbhaNumber.slice(-4)} linked to Patient #${patient.id}`);
+    return {
+      ...abhaProfile,
+      verificationStatus: hasOfficialAbdmGateway ? 'VERIFIED_BY_NHA_GATEWAY' : 'SANDBOX_UNVERIFIED',
+    };
   }
 
   // --- 2. GET ABHA PROFILE ---

@@ -749,6 +749,21 @@ export const CANONICAL_HOSPITAL_PROFILES: Record<string, CanonicalHospitalProfil
  * Resolves hospital staff list by blending remote backend data with canonical verified records
  * and local additions, ensuring zero empty states.
  */
+export function isDemoFallbackAllowed(): boolean {
+  if (typeof window !== 'undefined') {
+    try {
+      const storedUser = localStorage.getItem('medinexa_user');
+      if (storedUser) {
+        const parsed = JSON.parse(storedUser);
+        if (parsed?.isDemo === true && (process.env.NEXT_PUBLIC_DEMO_MODE === 'true' || process.env.NODE_ENV !== 'production')) {
+          return true;
+        }
+      }
+    } catch {}
+  }
+  return process.env.NEXT_PUBLIC_DEMO_MODE === 'true' || process.env.NODE_ENV !== 'production';
+}
+
 export function getHospitalStaffList(backendData?: any[], hospitalId?: string): CanonicalStaffMember[] {
   const customStaffStr = typeof window !== 'undefined' ? localStorage.getItem('medinexa_custom_staff') : null;
   const customStaff: CanonicalStaffMember[] = customStaffStr ? JSON.parse(customStaffStr) : [];
@@ -761,6 +776,10 @@ export function getHospitalStaffList(backendData?: any[], hospitalId?: string): 
       combined = combined.filter((s) => !s.hospitalId || s.hospitalId === hospitalId);
     }
     return combined;
+  }
+
+  if (!isDemoFallbackAllowed()) {
+    return [];
   }
 
   let list = CANONICAL_STAFF;
@@ -789,6 +808,10 @@ export function getHospitalDoctorList(backendData?: any[], hospitalId?: string):
     return combined;
   }
 
+  if (!isDemoFallbackAllowed()) {
+    return [];
+  }
+
   let list = CANONICAL_DOCTORS;
   if (hospitalId && hospitalId !== 'ALL') {
     list = list.filter((d) => d.hospitalId === hospitalId);
@@ -813,6 +836,10 @@ export function getHospitalManagerList(backendData?: any[], hospitalId?: string)
       combined = combined.filter((m) => !m.hospitalId || m.hospitalId === hospitalId);
     }
     return combined;
+  }
+
+  if (!isDemoFallbackAllowed()) {
+    return [];
   }
 
   let list = CANONICAL_MANAGERS;
@@ -947,6 +974,34 @@ export const CANONICAL_ADMIN_METRICS = {
 export function getHospitalAdminMetrics(backendData?: any) {
   if (backendData && backendData.kpiCards) {
     return backendData;
+  }
+  if (!isDemoFallbackAllowed()) {
+    return {
+      kpiCards: {
+        todayRevenue: 0,
+        pendingPayments: 0,
+        totalPatients: 0,
+        activeAdmissions: 0,
+        todayDischarges: 0,
+        todayAppointments: 0,
+        emergencyPatients: 0,
+        occupiedBeds: 0,
+        totalBeds: 0,
+        availableBeds: 0,
+        icuOccupancy: 0,
+        doctorsOnDuty: 0,
+        nursesOnDuty: 0,
+        activeStaff: 0,
+        pendingLabOrders: 0,
+        pendingPharmacyOrders: 0,
+      },
+      livePanels: {
+        bedCapacity: { occupancyPercentage: 0, totalBeds: 0, occupiedBeds: 0, availableBeds: 0 },
+        appointments: { total: 0, completed: 0, pending: 0 },
+        emergency: { total: 0, critical: 0 },
+        revenue: { dailyRevenue: 0 },
+      },
+    };
   }
   return CANONICAL_ADMIN_METRICS;
 }

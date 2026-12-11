@@ -69,6 +69,8 @@ export class AttachmentController {
       .replace(/[\r\n"\\/]/g, '_')
       .slice(0, 180);
     res.setHeader('Content-Type', fileStream.mimeType || 'application/octet-stream');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
     res.send(fileStream.buffer);

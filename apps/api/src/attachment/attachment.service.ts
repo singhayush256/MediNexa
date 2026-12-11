@@ -13,6 +13,7 @@ import { AttachmentCategory } from '@prisma/client';
 import { RoleCode } from '@medinexa/types';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as net from 'net';
 
 const ALLOWED_MIME_TYPES = [
   'application/pdf',
@@ -114,17 +115,95 @@ export class AttachmentService {
     throw new BadRequestException(`Unsupported or mismatched file format '${mimeType}'.`);
   }
 
-  private async evaluateMalwareScanPolicy(buffer: Buffer, fileName: string): Promise<'SCANNED_CLEAN' | 'UNSCANNED_QUARANTINED'> {
-    // Do not falsely claim malware scanning passed if no external scanner is configured
-    const scannerConfigured = Boolean(process.env.MALWARE_SCANNER_URL || process.env.CLAMAV_HOST);
-    if (!scannerConfigured) {
+  private async scanWithClamAv(buffer: Buffer, host: string, port: number): Promise<boolean> {
+    return new Promise((resolve, reject) => {
+      const socket = net.createConnection({ host, port }, () => {
+        socket.write('zINSTREAM\0');
+        const chunkSize = 64 * 1024;
+        for (let offset = 0; offset < buffer.length; offset += chunkSize) {
+          const chunk = buffer.subarray(offset, offset + chunkSize);
+          const lenBuf = Buffer.alloc(4);
+          lenBuf.writeUInt32BE(chunk.length, 0);
+          socket.write(lenBuf);
+          socket.write(chunk);
+        }
+        const zeroLen = Buffer.alloc(4);
+        zeroLen.writeUInt32BE(0, 0);
+        socket.write(zeroLen);
+      });
+
+      let response = '';
+      socket.setTimeout(10000);
+      socket.on('data', (d) => {
+        response += d.toString('utf8');
+      });
+      socket.on('end', () => {
+        if (response.includes('FOUND')) {
+          resolve(false);
+        } else if (response.includes('OK')) {
+          resolve(true);
+        } else {
+          reject(new Error(`Unexpected ClamAV response: ${response.trim()}`));
+        }
+      });
+      socket.on('timeout', () => {
+        socket.destroy();
+        reject(new Error('ClamAV scan timed out'));
+      });
+      socket.on('error', (err) => reject(err));
+    });
+  }
+
+  private async evaluateMalwareScanPolicy(
+    buffer: Buffer,
+    fileName: string,
+  ): Promise<{ scanStatus: 'CLEAN' | 'QUARANTINED' | 'REJECTED'; scanEngine: string; scanError?: string }> {
+    const httpScannerUrl = process.env.MALWARE_SCANNER_URL?.trim();
+    const clamHost = process.env.CLAMAV_HOST?.trim();
+    const clamPort = Number(process.env.CLAMAV_PORT || 3310);
+
+    if (!httpScannerUrl && !clamHost) {
       if (process.env.REQUIRE_MALWARE_SCAN === 'true') {
         throw new BadRequestException('Malware scanning is required but no scanner is configured.');
       }
-      this.logger.warn(`[ATTACHMENT SECURITY] No external AV scanner configured; ${fileName} passed magic-byte validation only (UNSCANNED_QUARANTINED).`);
-      return 'UNSCANNED_QUARANTINED';
+      this.logger.warn(`[ATTACHMENT SECURITY] No external AV scanner configured; ${fileName} stored as QUARANTINED.`);
+      return { scanStatus: 'QUARANTINED', scanEngine: 'NONE' };
     }
-    return 'SCANNED_CLEAN';
+
+    try {
+      if (httpScannerUrl) {
+        const res = await fetch(httpScannerUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fileName, contentBase64: buffer.toString('base64') }),
+        });
+        if (!res.ok) {
+          throw new Error(`Scanner HTTP ${res.status}`);
+        }
+        const scanJson: any = await res.json();
+        if (scanJson?.infected === true || scanJson?.clean === false) {
+          throw new BadRequestException('Upload rejected: malware detected by antivirus scanner.');
+        }
+        return { scanStatus: 'CLEAN', scanEngine: 'HTTP_AV' };
+      }
+
+      if (clamHost) {
+        const isClean = await this.scanWithClamAv(buffer, clamHost, clamPort);
+        if (!isClean) {
+          throw new BadRequestException('Upload rejected: malware detected by ClamAV scanner.');
+        }
+        return { scanStatus: 'CLEAN', scanEngine: 'CLAMAV' };
+      }
+    } catch (err: any) {
+      if (err instanceof BadRequestException) throw err;
+      if (process.env.REQUIRE_MALWARE_SCAN === 'true') {
+        throw new BadRequestException(`Malware scan failed: ${err?.message || 'Scanner unavailable'}`);
+      }
+      this.logger.warn(`[ATTACHMENT SECURITY] AV scanner unreachable; file placed in QUARANTINED state.`);
+      return { scanStatus: 'QUARANTINED', scanEngine: clamHost ? 'CLAMAV' : 'HTTP_AV', scanError: err?.message || 'Scanner unavailable' };
+    }
+
+    return { scanStatus: 'QUARANTINED', scanEngine: 'NONE' };
   }
 
   async uploadAttachment(
@@ -146,19 +225,75 @@ export class AttachmentService {
     }
 
     this.validateFileSignature(file.buffer, file.mimetype, safeOriginalName);
-    const scanStatus = await this.evaluateMalwareScanPolicy(file.buffer, safeOriginalName);
+    const scanOutcome = await this.evaluateMalwareScanPolicy(file.buffer, safeOriginalName);
+
+    const patient = await this.prisma.patientProfile.findUnique({
+      where: { id: dto.patientId },
+      include: { user: { select: { id: true, facilityId: true } } },
+    });
+    if (!patient) {
+      throw new NotFoundException(`Patient #${dto.patientId} not found.`);
+    }
+
+    const userRole = (user.roleCode || user.role?.code || user.role || '').toString().toUpperCase();
+    const isSuperAdmin = userRole === RoleCode.MEDINEXA_ADMIN || userRole === 'SUPER_ADMIN';
+    const callerUserId = user.id || user.userId;
+
+    if (userRole === RoleCode.PATIENT || userRole === 'GUARDIAN') {
+      if (patient.userId !== callerUserId) {
+        throw new ForbiddenException('Access denied: Patients may only upload documents to their own profile.');
+      }
+    }
 
     let facilityId = user.facilityId || user.doctorProfile?.facilityId || user.facility?.id;
     if (!facilityId) {
-      const patient = await this.prisma.patientProfile.findUnique({
-        where: { id: dto.patientId },
-        include: { user: { select: { facilityId: true } } },
-      });
-      facilityId = patient?.user?.facilityId;
+      facilityId = patient.user?.facilityId;
     }
 
     if (!facilityId) {
       throw new ForbiddenException('Facility context is required for clinical file uploads.');
+    }
+
+    if (!isSuperAdmin && userRole !== RoleCode.PATIENT && userRole !== 'GUARDIAN') {
+      let hasFacilityAccess = patient.user?.facilityId === facilityId;
+      if (!hasFacilityAccess && (this.prisma as any).appointment?.findFirst) {
+        const appt = await (this.prisma as any).appointment.findFirst({
+          where: { patientId: patient.id, facilityId },
+          select: { id: true },
+        });
+        hasFacilityAccess = Boolean(appt);
+      }
+      if (!hasFacilityAccess && (this.prisma as any).admission?.findFirst) {
+        const adm = await (this.prisma as any).admission.findFirst({
+          where: { patientId: patient.id, facilityId },
+          select: { id: true },
+        });
+        hasFacilityAccess = Boolean(adm);
+      }
+      if (!hasFacilityAccess) {
+        throw new ForbiddenException('Cross-facility attachment upload denied.');
+      }
+    }
+
+    // Verify encounterId / admissionId ownership before uploading to object storage
+    if (dto.encounterId && (this.prisma as any).clinicalEncounter?.findUnique) {
+      const enc = await (this.prisma as any).clinicalEncounter.findUnique({
+        where: { id: dto.encounterId },
+        select: { id: true, patientId: true, facilityId: true },
+      });
+      if (!enc || enc.patientId !== dto.patientId || (enc.facilityId && enc.facilityId !== facilityId)) {
+        throw new ForbiddenException('Access denied: Encounter does not belong to the specified patient and facility.');
+      }
+    }
+
+    if (dto.admissionId && (this.prisma as any).admission?.findUnique) {
+      const adm = await (this.prisma as any).admission.findUnique({
+        where: { id: dto.admissionId },
+        select: { id: true, patientId: true, facilityId: true },
+      });
+      if (!adm || adm.patientId !== dto.patientId || (adm.facilityId && adm.facilityId !== facilityId)) {
+        throw new ForbiddenException('Access denied: Admission does not belong to the specified patient and facility.');
+      }
     }
 
     const storageResult = await this.storageProvider.uploadFile(
@@ -173,28 +308,43 @@ export class AttachmentService {
     );
 
     const category = (dto.category as AttachmentCategory) || AttachmentCategory.GENERAL_DOCUMENT;
+    const defaultRetentionYears = Number(process.env.MEDICAL_RECORD_RETENTION_YEARS || 7);
+    const retentionUntil = new Date(Date.now() + defaultRetentionYears * 365 * 86400000);
 
-    const attachment = await this.prisma.fileAttachment.create({
-      data: {
-        fileName: safeOriginalName,
-        mimeType: file.mimetype,
-        fileSize: file.size,
-        storageKey: storageResult.storageKey,
-        publicUrl: storageResult.publicUrl,
-        checksum: storageResult.checksum,
-        category,
-        patientId: dto.patientId,
-        facilityId: facilityId!,
-        uploadedById: user.id || user.userId,
-        encounterId: dto.encounterId,
-        admissionId: dto.admissionId,
-      },
-      include: {
-        patient: { include: { user: { select: { firstName: true, lastName: true } } } },
-        uploadedBy: { select: { firstName: true, lastName: true, role: { select: { code: true } } } },
-        facility: { select: { name: true, code: true } },
-      },
-    });
+    let attachment: any;
+    try {
+      attachment = await this.prisma.fileAttachment.create({
+        data: {
+          fileName: safeOriginalName,
+          mimeType: file.mimetype,
+          fileSize: file.size,
+          storageKey: storageResult.storageKey,
+          publicUrl: null, // Never persist unauthenticated public URLs for medical documents
+          checksum: storageResult.checksum,
+          category,
+          patientId: dto.patientId,
+          facilityId: facilityId!,
+          uploadedById: user.id || user.userId,
+          encounterId: dto.encounterId,
+          admissionId: dto.admissionId,
+          scanStatus: scanOutcome.scanStatus,
+          scannedAt: scanOutcome.scanStatus === 'CLEAN' ? new Date() : null,
+          scanEngine: scanOutcome.scanEngine,
+          scanError: scanOutcome.scanError || null,
+          retentionUntil,
+          legalHold: false,
+        },
+        include: {
+          patient: { include: { user: { select: { firstName: true, lastName: true } } } },
+          uploadedBy: { select: { firstName: true, lastName: true, role: { select: { code: true } } } },
+          facility: { select: { name: true, code: true } },
+        },
+      });
+    } catch (dbErr) {
+      // Orphan storage cleanup if database record creation fails
+      await this.storageProvider.deleteFile(storageResult.storageKey).catch(() => undefined);
+      throw dbErr;
+    }
 
     await this.prisma.attachmentAudit.create({
       data: {
@@ -206,7 +356,7 @@ export class AttachmentService {
       },
     });
 
-    this.logger.log(`[ATTACHMENT UPLOAD] Saved #${attachment.id} (${file.originalname}) for patient ${dto.patientId}`);
+    this.logger.log(`[ATTACHMENT UPLOAD] Saved #${attachment.id} (status=${scanOutcome.scanStatus}) for patient ${dto.patientId}`);
     return attachment;
   }
 
@@ -290,8 +440,17 @@ export class AttachmentService {
     return attachment;
   }
 
+  private assertCleanScanForDownload(attachment: any) {
+    if (attachment.scanStatus && attachment.scanStatus !== 'CLEAN') {
+      throw new ForbiddenException(
+        `Access blocked: File is in '${attachment.scanStatus}' quarantine state and cannot be downloaded until malware scanning completes cleanly.`,
+      );
+    }
+  }
+
   async getFileStream(id: string, user: any) {
     const attachment = await this.getAttachmentById(id, user);
+    this.assertCleanScanForDownload(attachment);
     const buffer = await this.storageProvider.getFileBuffer(attachment.storageKey);
 
     await this.prisma.attachmentAudit.create({
@@ -314,6 +473,10 @@ export class AttachmentService {
   async deleteAttachment(id: string, user: any) {
     const attachment = await this.getAttachmentById(id, user);
 
+    if ((attachment as any).legalHold) {
+      throw new ForbiddenException('Deletion blocked: This medical document is under an active legal hold.');
+    }
+
     const roleCode = user.roleCode || user.role?.code;
     if (roleCode === RoleCode.PATIENT && attachment.uploadedById !== (user.id || user.userId)) {
       throw new ForbiddenException('Access denied: Patients can only delete documents they uploaded themselves.');
@@ -335,15 +498,17 @@ export class AttachmentService {
       where: { id },
     });
 
-    return { success: true, message: `Attachment '${attachment.fileName}' deleted successfully.` };
+    return { success: true, message: `Attachment #${id} deleted successfully.` };
   }
 
   async getSignedDownloadUrl(id: string, user: any, expiresInSeconds = 300) {
     const attachment = await this.getAttachmentById(id, user);
+    this.assertCleanScanForDownload(attachment);
+    const boundedTtl = Math.min(Math.max(Number(expiresInSeconds) || 300, 30), 900);
     if (!this.storageProvider.getSignedDownloadUrl) {
       throw new BadRequestException('Signed URLs are not supported by the current storage provider.');
     }
-    const signedUrl = await this.storageProvider.getSignedDownloadUrl(attachment.storageKey, expiresInSeconds);
+    const signedUrl = await this.storageProvider.getSignedDownloadUrl(attachment.storageKey, boundedTtl);
 
     await this.prisma.attachmentAudit.create({
       data: {
@@ -357,9 +522,73 @@ export class AttachmentService {
 
     return {
       signedUrl,
-      expiresInSeconds,
+      expiresInSeconds: boundedTtl,
       fileName: attachment.fileName,
       mimeType: attachment.mimeType,
+    };
+  }
+
+  async setLegalHold(id: string, legalHold: boolean, reason: string, user: any) {
+    const roleCode = (user.roleCode || user.role?.code || '').toUpperCase();
+    if (![RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN, RoleCode.SUPER_ADMIN].includes(roleCode as RoleCode)) {
+      throw new ForbiddenException('Only Hospital or Platform Administrators may manage legal holds.');
+    }
+    if (legalHold && (!reason || reason.trim().length < 5)) {
+      throw new BadRequestException('A valid legal hold reason is required.');
+    }
+    const attachment = await this.getAttachmentById(id, user);
+    return this.prisma.fileAttachment.update({
+      where: { id: attachment.id },
+      data: {
+        legalHold,
+        legalHoldReason: legalHold ? reason.trim() : null,
+      },
+    });
+  }
+
+  async breakGlassAccess(id: string, justification: string, user: any) {
+    const roleCode = (user.roleCode || user.role?.code || '').toUpperCase();
+    if (![RoleCode.DOCTOR, RoleCode.NURSE, RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN].includes(roleCode as RoleCode)) {
+      throw new ForbiddenException('Break-glass emergency access is restricted to authorized clinicians and administrators.');
+    }
+    if (!justification || justification.trim().length < 10) {
+      throw new BadRequestException('Break-glass access requires an explicit clinical justification (min 10 characters).');
+    }
+    const attachment = await this.prisma.fileAttachment.findUnique({ where: { id } });
+    if (!attachment) {
+      throw new NotFoundException(`File attachment with ID '${id}' not found.`);
+    }
+    this.assertCleanScanForDownload(attachment);
+
+    await this.prisma.attachmentAudit.create({
+      data: {
+        attachmentId: attachment.id,
+        action: 'BREAK_GLASS_ACCESS',
+        userId: user.id || user.userId,
+        userRole: roleCode,
+        facilityId: attachment.facilityId,
+      },
+    });
+
+    await (this.prisma as any).auditEvent
+      ?.create?.({
+        data: {
+          userId: user.id || user.userId,
+          role: roleCode,
+          facilityId: attachment.facilityId,
+          action: 'BREAK_GLASS_PHI_ACCESS',
+          resource: `ATTACHMENT/${attachment.id}`,
+          details: JSON.stringify({ patientId: attachment.patientId, justification: justification.trim() }),
+        },
+      })
+      .catch(() => null);
+
+    return {
+      authorized: true,
+      attachmentId: attachment.id,
+      patientId: attachment.patientId,
+      scanStatus: (attachment as any).scanStatus || 'CLEAN',
+      breakGlassAudited: true,
     };
   }
 

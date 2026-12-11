@@ -73,17 +73,20 @@ export async function fetchAuthenticatedUser(): Promise<AuthenticatedUser | null
   if (typeof window === 'undefined') return null;
 
   const token = localStorage.getItem(TOKEN_STORAGE_KEY) || localStorage.getItem('token');
-  if (!token) return getStoredUser();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
 
   try {
     const apiUrl = getApiBaseUrl();
     const res = await fetchWithTimeout(
       `${apiUrl}/auth/me`,
       {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
+        credentials: 'include',
+        headers,
       },
       6000,
     );
@@ -92,6 +95,13 @@ export async function fetchAuthenticatedUser(): Promise<AuthenticatedUser | null
       const user = await res.json();
       setStoredUser(user);
       return user;
+    }
+
+    if (res.status === 401 || res.status === 403) {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+      localStorage.removeItem('token');
+      setStoredUser(null);
+      return null;
     }
   } catch {
     // Backend offline or cold-starting; gracefully fallback to stored session

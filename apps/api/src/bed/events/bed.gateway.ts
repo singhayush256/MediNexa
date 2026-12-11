@@ -13,6 +13,7 @@ import { BedStatusChangedEvent, RoleCode } from '@medinexa/types';
 import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { ClinicalEventBusService } from '../../common/events/clinical-event-bus.service';
 import { isAllowedCorsOrigin } from '../../common/utils/cors-origin.util';
+import { getJwtSecret } from '../../common/utils/jwt-secret.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import * as jwt from 'jsonwebtoken';
 
@@ -89,14 +90,8 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
         return null;
       }
 
-      const devFallback = 'medinexa-dev-jwt-secret-key-change-in-production-day2';
-      const jwtSecret = process.env.JWT_SECRET;
-      if (isProduction && (!jwtSecret || jwtSecret === devFallback)) {
-        this.logger.error('CRITICAL: JWT_SECRET missing or using dev fallback in production WebSocket Gateway!');
-        return null;
-      }
-
-      const decoded: any = jwt.verify(rawToken, jwtSecret || devFallback);
+      const secret = getJwtSecret();
+      const decoded: any = jwt.verify(rawToken, secret);
       return decoded;
     } catch {
       return null;
@@ -114,10 +109,9 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
       if (user.facilityId) {
         client.join(`facility_${user.facilityId}`);
       }
-      // All authenticated MediNexa users (new, existing, patient, doctor, nurse, receptionist, admins)
-      // join the shared PHI-free network bed availability room.
+      // All authenticated MediNexa users join the shared PHI-free network bed availability room.
       client.join('network_bed_availability');
-    } else if (process.env.NODE_ENV === 'production') {
+    } else if (process.env.NODE_ENV === 'production' || process.env.DEMO_MODE !== 'true') {
       this.logger.warn(`[WEBSOCKET AUTH] Disconnecting unauthenticated WebSocket client ${client.id}`);
       client.disconnect(true);
     }
@@ -131,21 +125,18 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
   handleJoinFacility(@ConnectedSocket() client: Socket, @MessageBody() data: { facilityId: string }) {
     if (!data?.facilityId) return;
 
-    const user = (client as any).user || this.extractAndVerifyUser(client);
-    const isProduction = process.env.NODE_ENV === 'production';
+    const user = this.extractAndVerifyUser(client) || (client as any).user;
+    if (!user) {
+      this.logger.warn(`[WEBSOCKET ISOLATION] Unauthenticated socket attempted to join facility: ${data.facilityId}`);
+      return;
+    }
 
-    if (user) {
-      const role = (user.roleCode || user.role || '').toUpperCase();
-      const isCrossOrg = role === 'SUPER_ADMIN' || role === 'MEDINEXA_ADMIN';
-      if (isCrossOrg || user.facilityId === data.facilityId) {
-        client.join(`facility_${data.facilityId}`);
-      } else {
-        this.logger.warn(`[WEBSOCKET ISOLATION] Blocked unauthorized join_facility: User ${user.email} -> ${data.facilityId}`);
-      }
-    } else if (!isProduction) {
+    const role = (user.roleCode || user.role || '').toUpperCase();
+    const isCrossOrg = role === 'SUPER_ADMIN' || role === 'MEDINEXA_ADMIN';
+    if (isCrossOrg || user.facilityId === data.facilityId) {
       client.join(`facility_${data.facilityId}`);
     } else {
-      this.logger.warn(`[WEBSOCKET ISOLATION] Unauthenticated socket attempted to join facility: ${data.facilityId}`);
+      this.logger.warn(`[WEBSOCKET ISOLATION] Blocked unauthorized join_facility -> ${data.facilityId}`);
     }
   }
 
@@ -153,22 +144,19 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
   handleJoinUser(@ConnectedSocket() client: Socket, @MessageBody() data: { userId: string }) {
     if (!data?.userId) return;
 
-    const user = (client as any).user || this.extractAndVerifyUser(client);
-    const isProduction = process.env.NODE_ENV === 'production';
+    const user = this.extractAndVerifyUser(client) || (client as any).user;
+    if (!user) {
+      this.logger.warn(`[WEBSOCKET ISOLATION] Unauthenticated socket attempted to join user room.`);
+      return;
+    }
 
-    if (user) {
-      const currentUserId = user.sub || user.id;
-      const role = (user.roleCode || user.role || '').toUpperCase();
-      const isSuper = role === 'SUPER_ADMIN' || role === 'MEDINEXA_ADMIN';
-      if (isSuper || currentUserId === data.userId) {
-        client.join(`user_${data.userId}`);
-      } else {
-        this.logger.warn(`[WEBSOCKET ISOLATION] Blocked unauthorized join_user: User ${currentUserId} -> ${data.userId}`);
-      }
-    } else if (!isProduction) {
+    const currentUserId = user.sub || user.id;
+    const role = (user.roleCode || user.role || '').toUpperCase();
+    const isSuper = role === 'SUPER_ADMIN' || role === 'MEDINEXA_ADMIN';
+    if (isSuper || currentUserId === data.userId) {
       client.join(`user_${data.userId}`);
     } else {
-      this.logger.warn(`[WEBSOCKET ISOLATION] Unauthenticated socket attempted to join user room: ${data.userId}`);
+      this.logger.warn(`[WEBSOCKET ISOLATION] Blocked unauthorized join_user attempt.`);
     }
   }
 
@@ -177,26 +165,18 @@ export class BedGateway implements OnGatewayInit, OnGatewayConnection, OnGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { facilityId?: string; roleCode: string },
   ) {
-    if (!data?.roleCode) return;
+    if (!data?.roleCode || !data?.facilityId) return;
 
-    const user = (client as any).user || this.extractAndVerifyUser(client);
-    const isProduction = process.env.NODE_ENV === 'production';
+    const user = this.extractAndVerifyUser(client) || (client as any).user;
+    if (!user) return;
 
-    if (user) {
-      const userRole = (user.roleCode || user.role || '').toUpperCase();
-      const targetRole = data.roleCode.toUpperCase();
-      const isSuper = userRole === 'SUPER_ADMIN' || userRole === 'MEDINEXA_ADMIN';
-      if (isSuper || userRole === targetRole) {
-        if (data.facilityId && (isSuper || user.facilityId === data.facilityId)) {
-          client.join(`role_${data.facilityId}_${data.roleCode}`);
-        }
-        client.join(`role_${data.roleCode}`);
-      }
-    } else if (!isProduction) {
-      if (data.facilityId) {
-        client.join(`role_${data.facilityId}_${data.roleCode}`);
-      }
-      client.join(`role_${data.roleCode}`);
+    const userRole = (user.roleCode || user.role || '').toUpperCase();
+    const targetRole = data.roleCode.toUpperCase();
+    const isSuper = userRole === 'SUPER_ADMIN' || userRole === 'MEDINEXA_ADMIN';
+
+    // Scope role rooms strictly by facilityId (no global cross-tenant role_* rooms)
+    if ((isSuper || userRole === targetRole) && (isSuper || user.facilityId === data.facilityId)) {
+      client.join(`role_${data.facilityId}_${targetRole}`);
     }
   }
 

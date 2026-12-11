@@ -3,7 +3,8 @@ FastAPI Microservice for MediNexa AI Hospital Occupancy Forecasting
 Port: 8000
 """
 
-from fastapi import FastAPI, Query
+import os
+from fastapi import FastAPI, Query, Header, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional, List, Dict, Any
@@ -15,14 +16,26 @@ app = FastAPI(
     version="1.0.0",
 )
 
-# CORS middleware for Next.js frontend and NestJS API calls
+# Restrict CORS to configured origins (never wildcard with credentials)
+allowed_origins_env = os.getenv("ML_CORS_ORIGINS", "http://localhost:3000,http://localhost:3001")
+allowed_origins = [o.strip() for o in allowed_origins_env.split(",") if o.strip() and o.strip() != "*"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-Service-Key"],
 )
+
+
+def verify_service_key(x_service_key: Optional[str] = Header(None, alias="X-Service-Key")):
+    expected_key = os.getenv("ML_SERVICE_API_KEY", "").strip()
+    is_prod = os.getenv("ENVIRONMENT", os.getenv("NODE_ENV", "development")).lower() == "production"
+    if is_prod and not expected_key:
+        raise HTTPException(status_code=503, detail="ML service authentication key is not configured.")
+    if expected_key and x_service_key != expected_key:
+        raise HTTPException(status_code=401, detail="Unauthorized ML service access.")
 
 
 class ForecastRequest(BaseModel):
@@ -56,7 +69,7 @@ def health_check():
     }
 
 
-@app.get("/forecast")
+@app.get("/forecast", dependencies=[Depends(verify_service_key)])
 def get_forecast_get(
     facilityId: str = Query("default-facility", description="Hospital Facility ID"),
     currentOccupancyRate: float = Query(65.0, description="Current Hospital Occupancy Rate %"),
@@ -80,7 +93,7 @@ def get_forecast_get(
     )
 
 
-@app.post("/forecast")
+@app.post("/forecast", dependencies=[Depends(verify_service_key)])
 def get_forecast_post(payload: ForecastRequest):
     """POST endpoint receiving full JSON parameters."""
     return forecaster.forecast_next_7_days(

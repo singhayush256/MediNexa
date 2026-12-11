@@ -9,6 +9,7 @@ import {
   Body,
   UseGuards,
   Request,
+  Res,
   HttpCode,
   HttpStatus,
   Logger,
@@ -16,6 +17,7 @@ import {
   UseInterceptors,
   UploadedFile,
 } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
@@ -40,18 +42,67 @@ export class AuthController {
 
   constructor(private readonly authService: AuthService) {}
 
+  private setAuthCookies(res: any, result: any) {
+    if (!res?.cookie || !result) return;
+    const accessToken = result.accessToken || result.token;
+    const refreshToken = result.refreshToken;
+    if (!accessToken) return;
+
+    const isProd = process.env.NODE_ENV === 'production';
+    const baseOpts = {
+      httpOnly: true,
+      secure: isProd,
+      sameSite: 'lax' as const,
+      path: '/',
+    };
+
+    res.cookie('medinexa_access_token', accessToken, {
+      ...baseOpts,
+      maxAge: 15 * 60 * 1000,
+    });
+
+    if (refreshToken) {
+      res.cookie('medinexa_refresh_token', refreshToken, {
+        ...baseOpts,
+        path: '/api/v1/auth',
+        maxAge: 30 * 24 * 60 * 60 * 1000,
+      });
+    }
+
+    res.cookie('medinexa_csrf', crypto.randomBytes(24).toString('hex'), {
+      httpOnly: false,
+      secure: isProd,
+      sameSite: 'lax' as const,
+      path: '/',
+      maxAge: 30 * 24 * 60 * 60 * 1000,
+    });
+  }
+
+  private clearAuthCookies(res: any) {
+    if (!res?.clearCookie) return;
+    res.clearCookie('medinexa_access_token', { path: '/' });
+    res.clearCookie('medinexa_refresh_token', { path: '/api/v1/auth' });
+    res.clearCookie('medinexa_csrf', { path: '/' });
+  }
+
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
-  async register(@Body() dto: RegisterDto) {
-    this.logger.log(`POST /auth/register - email: ${dto.email}, role: ${dto.role || 'PATIENT'}`);
-    return this.authService.register(dto);
+  async register(@Body() dto: RegisterDto, @Res({ passthrough: true }) res: any) {
+    this.logger.log(`POST /auth/register - role: ${dto.role || 'PATIENT'}`);
+    const result = await this.authService.register(dto);
+    this.setAuthCookies(res, result);
+    return result;
   }
 
   @Post('login')
   @HttpCode(HttpStatus.OK)
-  async login(@Body() dto: LoginDto) {
-    this.logger.log(`POST /auth/login - email: ${dto.email}`);
-    return this.authService.login(dto);
+  async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: any) {
+    this.logger.log(`POST /auth/login attempt`);
+    const result = await this.authService.login(dto);
+    if (!result.requires2fa) {
+      this.setAuthCookies(res, result);
+    }
+    return result;
   }
 
   @Post('demo-switch')
@@ -103,16 +154,20 @@ export class AuthController {
 
   @Post('register-verify-totp')
   @HttpCode(HttpStatus.CREATED)
-  async registerVerifyTotp(@Body() dto: RegisterVerifyTotpDto) {
+  async registerVerifyTotp(@Body() dto: RegisterVerifyTotpDto, @Res({ passthrough: true }) res: any) {
     this.logger.log(`POST /auth/register-verify-totp - validating 6-digit TOTP code`);
-    return this.authService.registerVerifyTotp(dto);
+    const result = await this.authService.registerVerifyTotp(dto);
+    this.setAuthCookies(res, result);
+    return result;
   }
 
   @Post('verify-totp')
   @HttpCode(HttpStatus.OK)
-  async verifyTotp(@Body() dto: VerifyTotpDto) {
+  async verifyTotp(@Body() dto: VerifyTotpDto, @Res({ passthrough: true }) res: any) {
     this.logger.log(`POST /auth/verify-totp - verifying login 2FA code`);
-    return this.authService.verifyLoginTotp(dto);
+    const result = await this.authService.verifyLoginTotp(dto);
+    this.setAuthCookies(res, result);
+    return result;
   }
 
   @UseGuards(JwtAuthGuard)
@@ -151,32 +206,32 @@ export class AuthController {
   @Roles(RoleCode.MEDINEXA_ADMIN, RoleCode.HOSPITAL_ADMIN, 'ADMIN', 'SUPER_ADMIN')
   @Get('admin/users-2fa')
   @HttpCode(HttpStatus.OK)
-  async adminGetUsers2fa(@Query('search') search?: string, @Query('role') role?: string) {
-    return this.authService.adminGetUsers2fa(search, role);
+  async adminGetUsers2fa(@Request() req: any, @Query('search') search?: string, @Query('role') role?: string) {
+    return this.authService.adminGetUsers2fa(search, role, req.user);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleCode.MEDINEXA_ADMIN, RoleCode.HOSPITAL_ADMIN, 'ADMIN', 'SUPER_ADMIN')
   @Post('admin/users/:id/reset-2fa')
   @HttpCode(HttpStatus.OK)
-  async adminResetUserTotp(@Param('id') id: string) {
-    return this.authService.adminResetUserTotp(id);
+  async adminResetUserTotp(@Request() req: any, @Param('id') id: string) {
+    return this.authService.adminResetUserTotp(id, req.user);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleCode.MEDINEXA_ADMIN, RoleCode.HOSPITAL_ADMIN, 'ADMIN', 'SUPER_ADMIN')
   @Patch('admin/users/:id/toggle-2fa')
   @HttpCode(HttpStatus.OK)
-  async adminToggleUser2fa(@Param('id') id: string, @Body() dto: AdminToggle2faDto) {
-    return this.authService.adminToggleUser2fa(id, dto.enabled);
+  async adminToggleUser2fa(@Request() req: any, @Param('id') id: string, @Body() dto: AdminToggle2faDto) {
+    return this.authService.adminToggleUser2fa(id, dto.enabled, req.user);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleCode.MEDINEXA_ADMIN, RoleCode.HOSPITAL_ADMIN, 'ADMIN', 'SUPER_ADMIN')
   @Post('admin/users/:id/unlock')
   @HttpCode(HttpStatus.OK)
-  async adminUnlockUser(@Param('id') id: string) {
-    return this.authService.adminUnlockUser(id);
+  async adminUnlockUser(@Request() req: any, @Param('id') id: string) {
+    return this.authService.adminUnlockUser(id, req.user);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -275,26 +330,31 @@ export class AuthController {
 
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
-  async refresh(@Request() req: any, @Body('refreshToken') bodyRefreshToken?: string) {
-    const cookieToken = req.cookies?.refreshToken;
+  async refresh(@Request() req: any, @Res({ passthrough: true }) res: any, @Body('refreshToken') bodyRefreshToken?: string) {
+    const cookieToken = req.cookies?.medinexa_refresh_token || req.cookies?.refreshToken;
     const refreshToken = bodyRefreshToken || cookieToken;
     const userIdFallback = req.user?.id;
     this.logger.log(`POST /auth/refresh - rotating and refreshing session token`);
-    return this.authService.refreshToken(refreshToken, userIdFallback);
+    const result = await this.authService.refreshToken(refreshToken, userIdFallback);
+    this.setAuthCookies(res, result);
+    return result;
   }
 
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   async logout(
     @Request() req: any,
+    @Res({ passthrough: true }) res: any,
     @Body('refreshToken') bodyRefreshToken?: string,
     @Body('allSessions') allSessions?: boolean,
   ) {
-    const cookieToken = req.cookies?.refreshToken;
+    const cookieToken = req.cookies?.medinexa_refresh_token || req.cookies?.refreshToken;
     const refreshToken = bodyRefreshToken || cookieToken;
     const userId = req.user?.id;
     this.logger.log(`POST /auth/logout - revoking session`);
-    return this.authService.logout(refreshToken, userId, allSessions);
+    const result = await this.authService.logout(refreshToken, userId, allSessions);
+    this.clearAuthCookies(res);
+    return result;
   }
 
   // =========================================================================

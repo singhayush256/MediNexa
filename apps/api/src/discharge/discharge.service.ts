@@ -40,12 +40,27 @@ export class DischargeService {
     const userRole = user.roleCode || user.role?.code;
     const userFacilityId = user.facilityId || user.facility?.id;
 
+    if (![RoleCode.DOCTOR, RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN].includes(userRole)) {
+      throw new ForbiddenException('Only an authorized doctor or hospital administrator can create a discharge summary.');
+    }
+
     if (userRole !== RoleCode.MEDINEXA_ADMIN && userFacilityId && admission.facilityId !== userFacilityId) {
       throw new ForbiddenException('Access denied: Cannot create discharge summary for a different facility.');
     }
 
-    // Resolve attending doctor
-    const attendingDoctorId = user.doctorProfile?.id || admission.admittedBy;
+    // Resolve attending doctor profile explicitly (never fall back to patientId or raw userId)
+    let attendingDoctorId = user.doctorProfile?.id;
+    if (!attendingDoctorId && user.id) {
+      const docProfile = await this.prisma.doctorProfile.findFirst({ where: { userId: user.id } });
+      attendingDoctorId = docProfile?.id;
+    }
+    if (!attendingDoctorId && admission.admittedBy) {
+      const admittingDoc = await this.prisma.doctorProfile.findFirst({ where: { userId: admission.admittedBy } });
+      attendingDoctorId = admittingDoc?.id;
+    }
+    if (!attendingDoctorId) {
+      throw new BadRequestException('A valid attending doctor profile is required to create a discharge summary.');
+    }
 
     // Auto-create or update summary draft
     const summary = await this.prisma.dischargeSummary.upsert({
@@ -54,7 +69,7 @@ export class DischargeService {
         admissionId: dto.admissionId,
         patientId: admission.patientId,
         facilityId: admission.facilityId,
-        attendingDoctorId: attendingDoctorId || admission.patientId,
+        attendingDoctorId,
         chiefComplaint: dto.chiefComplaint,
         diagnosis: dto.diagnosis,
         treatmentProvided: dto.treatmentProvided,
@@ -259,6 +274,10 @@ export class DischargeService {
 
     const userRole = user.roleCode || user.role?.code;
     const userFacilityId = user.facilityId || user.facility?.id;
+
+    if (![RoleCode.DOCTOR, RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN].includes(userRole)) {
+      throw new ForbiddenException('Only an authorized doctor or hospital administrator can finalize discharge.');
+    }
 
     if (userRole !== RoleCode.MEDINEXA_ADMIN && userFacilityId && admission.facilityId !== userFacilityId) {
       throw new ForbiddenException('Access denied: Cannot finalize discharge for a different facility.');

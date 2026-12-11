@@ -3,18 +3,20 @@
 @tailwind utilities;
 
 :root {
-  /* MediNexa Light Mode Design Tokens */
+  /* MediNexa Light Mode Design Tokens (White, Slate, Teal, Blue) */
   --mn-bg: #F8FAFC;
   --mn-surface: #FFFFFF;
   --mn-primary: #2563EB;
   --mn-primary-hover: #1D4ED8;
-  --mn-secondary: #06B6D4;
-  --mn-success: #10B981;
-  --mn-warning: #F59E0B;
-  --mn-danger: #EF4444;
+  --mn-secondary: #0D9488;
+  --mn-teal: #0F766E;
+  --mn-success: #059669;
+  --mn-warning: #D97706;
+  --mn-danger: #DC2626;
   --mn-text: #0F172A;
-  --mn-muted: #64748B;
+  --mn-muted: #475569;
   --mn-border: #E2E8F0;
+  --mn-focus-ring: #0284C7;
 }
 
 .dark {
@@ -73,4 +75,22 @@
 
 .dark ::-webkit-scrollbar-thumb:hover {
   background: rgba(71, 85, 105, 0.8);
+}
+
+
+/* WCAG 2.2 AA Keyboard Focus & Reduced Motion */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--mn-focus-ring, #0284C7);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

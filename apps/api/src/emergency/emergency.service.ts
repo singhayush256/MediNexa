@@ -56,7 +56,7 @@ export class EmergencyService {
       },
     });
 
-    this.logger.log(`[EMERGENCY INTAKE] Visit #${visitNumber} registered for ${dto.patientName}`);
+    this.logger.log(`[EMERGENCY INTAKE] Visit #${visitNumber} registered for patient record`);
     return visit;
   }
 
@@ -330,22 +330,23 @@ export class EmergencyService {
           name: explicitFac.name,
           phone: explicitFac.phone,
           address: explicitFac.address,
-          distanceKm: 2.1,
-          etaMinutes: 5,
+          distanceKm: null,
+          etaMinutes: null,
         } as any;
       }
     }
 
     if (!targetFacility) {
-      const fallback = await this.prisma.facility.findFirst({ where: { status: 'ACTIVE' } });
-      targetFacility = {
-        id: fallback?.id || 'facility-delhi',
-        name: fallback?.name || 'Apollo MediNexa Super Speciality Hospital',
-        phone: fallback?.phone || '+91 11 2692 5858',
-        address: fallback?.address || 'Sarita Vihar, Delhi Mathura Road',
-        distanceKm: 2.5,
-        etaMinutes: 6,
-      } as any;
+      return {
+        dispatched: false,
+        dispatchStatus: 'UNAVAILABLE_NO_ACTIVE_FACILITY',
+        etaMinutes: null,
+        message: 'Live automated ambulance dispatch is currently unavailable. Please contact emergency services directly.',
+        emergencyAlternatives: [
+          'Dial 108 / 112 (National Emergency Ambulance)',
+          'Proceed directly to the nearest hospital Emergency Department',
+        ],
+      };
     }
 
     // Resolve real facility in the database to guarantee valid foreign key

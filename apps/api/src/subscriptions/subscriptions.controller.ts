@@ -61,8 +61,19 @@ export class SubscriptionsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN, RoleCode.SUPER_ADMIN)
   @Patch('cancel')
-  async cancelSubscription(@Req() req: any) {
-    return this.subscriptionsService.cancelSubscription(req.user);
+  async cancelSubscription(@Req() req: any, @Body('reason') reason?: string) {
+    return this.subscriptionsService.cancelSubscription(req.user, reason);
+  }
+
+  // 7B. Super-Admin Override with Mandatory Audit Reason
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleCode.MEDINEXA_ADMIN, RoleCode.SUPER_ADMIN)
+  @Patch('admin-override')
+  async adminOverride(
+    @Body() body: { organizationId: string; status?: 'ACTIVE' | 'PAST_DUE' | 'TRIAL' | 'EXPIRED'; extendDays?: number; reason: string },
+    @Req() req: any,
+  ) {
+    return this.subscriptionsService.adminOverrideSubscription(body.organizationId, body, req.user);
   }
 
   // 8. Usage Metering & Quotas

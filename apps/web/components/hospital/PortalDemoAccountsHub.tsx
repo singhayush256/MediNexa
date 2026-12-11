@@ -35,6 +35,9 @@ interface PortalDemoAccountsHubProps {
 }
 
 export function PortalDemoAccountsHub({ onAutoFill }: PortalDemoAccountsHubProps) {
+  if (process.env.NODE_ENV === 'production' && process.env.NEXT_PUBLIC_DEMO_MODE !== 'true') {
+    return null;
+  }
   const [activeTab, setActiveTab] = useState<string>('all');
   const [facilityFilter, setFacilityFilter] = useState<'all' | 'HOSPITAL_A' | 'HOSPITAL_B'>('all');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);

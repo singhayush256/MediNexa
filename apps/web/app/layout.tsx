@@ -66,6 +66,28 @@ export default function RootLayout({
         />
       </head>
       <body className="antialiased min-h-screen selection:bg-blue-600 selection:text-white">
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify([
+              {
+                '@context': 'https://schema.org',
+                '@type': 'Organization',
+                name: 'MediNexa',
+                url: OFFICIAL_PRODUCTION_FRONTEND_URL,
+                description: 'Connected Hospital Operating System for clinics and small-to-medium hospitals.',
+              },
+              {
+                '@context': 'https://schema.org',
+                '@type': 'SoftwareApplication',
+                name: 'MediNexa Connected Hospital OS',
+                applicationCategory: 'HealthApplication',
+                operatingSystem: 'Web',
+                url: OFFICIAL_PRODUCTION_FRONTEND_URL,
+              },
+            ]),
+          }}
+        />
         {children}
         <DemoWalkthroughTour />
       </body>

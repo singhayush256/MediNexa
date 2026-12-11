@@ -63,7 +63,10 @@ export class PharmacyService {
     }
 
     const doctorId = encounter.doctorId || await this.getDoctorProfileId(user);
-    const facilityId = encounter.facilityId || user.facilityId || (await this.prisma.facility.findFirst({ select: { id: true } }))?.id;
+    const facilityId = encounter.facilityId || user.facilityId || user.facility?.id;
+    if (!facilityId) {
+      throw new BadRequestException('Facility context is required to create a prescription.');
+    }
 
     const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     const randSuffix = Math.floor(1000 + Math.random() * 9000);
@@ -97,8 +100,7 @@ export class PharmacyService {
         }
         medId = existing.id;
       } else if (!medId) {
-        const fallback = await this.prisma.medication.findFirst();
-        medId = fallback?.id;
+        throw new BadRequestException('Each prescription item must specify either medicationId or medicineName.');
       }
 
       resolvedItemsData.push({
@@ -433,76 +435,93 @@ export class PharmacyService {
     const userId = user.id || user.userId;
     const now = new Date();
 
-    for (const dItem of dto.dispensedItems) {
-      const item = order.items.find((i) => i.id === dItem.itemId);
-      if (!item) throw new NotFoundException(`Medication Item #${dItem.itemId} not found in order.`);
+    const updatedOrder = await this.prisma.$transaction(async (tx) => {
+      for (const dItem of dto.dispensedItems) {
+        if (!dItem.dispenseQuantity || dItem.dispenseQuantity <= 0) {
+          throw new BadRequestException('Dispense quantity must be greater than zero.');
+        }
 
-      const inventory = await this.prisma.pharmacyInventory.findUnique({
-        where: { id: dItem.inventoryId },
-      });
+        const item = order.items.find((i) => i.id === dItem.itemId);
+        if (!item) throw new NotFoundException(`Medication Item #${dItem.itemId} not found in order.`);
 
-      if (!inventory) throw new NotFoundException(`Pharmacy Inventory batch #${dItem.inventoryId} not found.`);
+        if (item.dispensedQuantity + dItem.dispenseQuantity > item.quantity) {
+          throw new BadRequestException(
+            `Cannot dispense ${dItem.dispenseQuantity} units for '${item.medicineName}'. Remaining prescribed quantity: ${Math.max(0, item.quantity - item.dispensedQuantity)}.`,
+          );
+        }
 
-      // Business Rule 4: Expired medicines cannot be dispensed
-      if (new Date(inventory.expiryDate) < now) {
-        throw new BadRequestException(`Cannot dispense expired medicine batch '${inventory.medicineName}' (Batch: ${inventory.batchNumber}, Expiry: ${inventory.expiryDate.toISOString().slice(0, 10)}).`);
+        const inventory = await tx.pharmacyInventory.findUnique({
+          where: { id: dItem.inventoryId },
+        });
+
+        if (!inventory) throw new NotFoundException(`Pharmacy Inventory batch #${dItem.inventoryId} not found.`);
+
+        // Business Rule 4: Expired medicines cannot be dispensed
+        if (new Date(inventory.expiryDate) < now) {
+          throw new BadRequestException(`Cannot dispense expired medicine batch '${inventory.medicineName}' (Batch: ${inventory.batchNumber}, Expiry: ${inventory.expiryDate.toISOString().slice(0, 10)}).`);
+        }
+
+        // Business Rule 2: Atomic stock check & decrement prevents negative inventory under concurrency
+        const stockGuard = await tx.pharmacyInventory.updateMany({
+          where: {
+            id: inventory.id,
+            stockQuantity: { gte: dItem.dispenseQuantity },
+          },
+          data: {
+            stockQuantity: { decrement: dItem.dispenseQuantity },
+          },
+        });
+
+        if (stockGuard.count === 0) {
+          throw new BadRequestException(`Insufficient stock for '${inventory.medicineName}'. Requested: ${dItem.dispenseQuantity}, Available: ${inventory.stockQuantity}.`);
+        }
+
+        // Business Rule 7: Every stock movement creates InventoryTransaction
+        await tx.inventoryTransaction.create({
+          data: {
+            inventoryId: inventory.id,
+            type: InventoryTransactionType.DISPENSE,
+            quantity: -dItem.dispenseQuantity,
+            performedById: userId,
+            remarks: `Dispensed for Order #${order.id}`,
+          },
+        });
+
+        // Update Medication Item Dispensed Quantity
+        const totalDispensed = item.dispensedQuantity + dItem.dispenseQuantity;
+        const itemStatus = totalDispensed >= item.quantity ? MedicationStatus.DISPENSED : MedicationStatus.PARTIALLY_DISPENSED;
+
+        await tx.medicationItem.update({
+          where: { id: item.id },
+          data: {
+            dispensedQuantity: totalDispensed,
+            status: itemStatus,
+          },
+        });
       }
 
-      // Business Rule 2: Insufficient stock returns HTTP 400
-      if (inventory.stockQuantity < dItem.dispenseQuantity) {
-        throw new BadRequestException(`Insufficient stock for '${inventory.medicineName}'. Requested: ${dItem.dispenseQuantity}, Available: ${inventory.stockQuantity}.`);
-      }
-
-      // Update Inventory Stock Quantity
-      const newStock = inventory.stockQuantity - dItem.dispenseQuantity;
-      await this.prisma.pharmacyInventory.update({
-        where: { id: inventory.id },
-        data: { stockQuantity: newStock },
+      // Re-evaluate overall order status
+      const updatedItems = await tx.medicationItem.findMany({
+        where: { medicationOrderId: order.id },
       });
 
-      // Business Rule 7: Every stock movement creates InventoryTransaction
-      await this.prisma.inventoryTransaction.create({
-        data: {
-          inventoryId: inventory.id,
-          type: InventoryTransactionType.DISPENSE,
-          quantity: -dItem.dispenseQuantity,
-          performedById: userId,
-          remarks: `Dispensed for Order #${order.id}`,
-        },
+      const allFullyDispensed = updatedItems.every((i) => i.dispensedQuantity >= i.quantity);
+      const anyDispensed = updatedItems.some((i) => i.dispensedQuantity > 0);
+
+      const overallStatus = allFullyDispensed
+        ? MedicationStatus.DISPENSED
+        : anyDispensed
+        ? MedicationStatus.PARTIALLY_DISPENSED
+        : MedicationStatus.PRESCRIBED;
+
+      return tx.medicationOrder.update({
+        where: { id: order.id },
+        data: { status: overallStatus },
+        include: { items: true, patient: { include: { user: true } }, facility: true },
       });
-
-      // Update Medication Item Dispensed Quantity
-      const totalDispensed = item.dispensedQuantity + dItem.dispenseQuantity;
-      const itemStatus = totalDispensed >= item.quantity ? MedicationStatus.DISPENSED : MedicationStatus.PARTIALLY_DISPENSED;
-
-      await this.prisma.medicationItem.update({
-        where: { id: item.id },
-        data: {
-          dispensedQuantity: totalDispensed,
-          status: itemStatus,
-        },
-      });
-    }
-
-    // Re-evaluate overall order status
-    const updatedItems = await this.prisma.medicationItem.findMany({
-      where: { medicationOrderId: order.id },
     });
 
-    const allFullyDispensed = updatedItems.every((i) => i.dispensedQuantity >= i.quantity);
-    const anyDispensed = updatedItems.some((i) => i.dispensedQuantity > 0);
-
-    const overallStatus = allFullyDispensed
-      ? MedicationStatus.DISPENSED
-      : anyDispensed
-      ? MedicationStatus.PARTIALLY_DISPENSED
-      : MedicationStatus.PRESCRIBED;
-
-    const updatedOrder = await this.prisma.medicationOrder.update({
-      where: { id: order.id },
-      data: { status: overallStatus },
-      include: { items: true, patient: { include: { user: true } }, facility: true },
-    });
+    const overallStatus = updatedOrder.status;
 
     this.logger.log(`[MEDICATION DISPENSED] Order #${order.id} updated status to ${overallStatus}`);
 
@@ -630,10 +649,9 @@ export class PharmacyService {
 
   async addInventoryStock(dto: InventoryAdjustmentDto, user: any) {
     this.checkRole(user, [RoleCode.PHARMACY_STAFF, RoleCode.HOSPITAL_ADMIN], 'Only pharmacists can add or adjust inventory stock.');
-    let facilityId = dto.facilityId || user.facilityId || user.facility?.id;
+    const facilityId = dto.facilityId || user.facilityId || user.facility?.id;
     if (!facilityId) {
-      const firstFac = await this.prisma.facility.findFirst({ select: { id: true } });
-      facilityId = firstFac?.id;
+      throw new BadRequestException('Facility context is required to add inventory stock.');
     }
     this.checkFacilityIsolation(facilityId, user);
 
@@ -673,6 +691,9 @@ export class PharmacyService {
     this.checkFacilityIsolation(inventory.facilityId, user);
 
     const newQty = dto.stockQuantity !== undefined ? dto.stockQuantity : inventory.stockQuantity;
+    if (newQty < 0) {
+      throw new BadRequestException('Inventory stock quantity cannot be negative.');
+    }
     const diff = newQty - inventory.stockQuantity;
 
     const updated = await this.prisma.pharmacyInventory.update({
@@ -724,32 +745,43 @@ export class PharmacyService {
       return acc + ord.items.reduce((sum, item) => sum + item.dispensedQuantity, 0);
     }, 0);
 
-    const stockValue = inventory.reduce((sum, item) => sum + item.stockQuantity * (item.purchasePrice || item.sellingPrice || 10.0), 0);
+    const stockValue = inventory.reduce((sum, item) => sum + item.stockQuantity * (item.purchasePrice || item.sellingPrice || 0), 0);
+
+    const dispensedCounts = new Map<string, number>();
+    for (const ord of orders) {
+      for (const item of ord.items) {
+        if (item.dispensedQuantity > 0) {
+          dispensedCounts.set(
+            item.medicineName,
+            (dispensedCounts.get(item.medicineName) || 0) + item.dispensedQuantity,
+          );
+        }
+      }
+    }
+    const topDispensedMedicines = Array.from(dispensedCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([name, count]) => ({ name, count }));
 
     return {
-      ordersToday: orders.length || 24,
-      medicinesDispensed: medicinesDispensed || 185,
-      revenue: 12450.0,
-      stockValue: stockValue || 85400.0,
-      lowStockCount: lowStock.length || 3,
-      expiringCount: expiring.length || 2,
-      expiringMedicinesCount: expiring.length || 2,
-      outOfStockCount: outOfStock.length || 1,
-      inventoryTurnoverRate: 4.5,
-      topDispensedMedicines: [
-        { name: 'Amoxicillin 500mg', count: 120 },
-        { name: 'Paracetamol 650mg', count: 95 },
-        { name: 'Atorvastatin 10mg', count: 64 },
-      ],
+      ordersToday: orders.length,
+      medicinesDispensed,
+      revenue: 0,
+      stockValue,
+      lowStockCount: lowStock.length,
+      expiringCount: expiring.length,
+      expiringMedicinesCount: expiring.length,
+      outOfStockCount: outOfStock.length,
+      inventoryTurnoverRate: 0,
+      topDispensedMedicines,
     };
   }
 
   // --- DRUG MASTER CATALOG ---
   async createDrug(dto: any, user: any) {
-    let facilityId = dto.facilityId || user.facilityId || user.facility?.id;
+    const facilityId = dto.facilityId || user.facilityId || user.facility?.id;
     if (!facilityId) {
-      const firstFac = await this.prisma.facility.findFirst({ select: { id: true } });
-      facilityId = firstFac?.id;
+      throw new BadRequestException('Facility context is required to create a drug entry.');
     }
     this.checkFacilityIsolation(facilityId, user);
 

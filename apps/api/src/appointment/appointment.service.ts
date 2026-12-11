@@ -263,25 +263,9 @@ export class AppointmentService {
       dto.patientId = patientProfileId;
     }
 
-    // Fallback: If still no patientId, find or create one so the booking succeeds
+    // Fail closed if patientId cannot be resolved from caller profile or explicit input
     if (!dto.patientId) {
-      let anyPatient = await this.prisma.patientProfile.findFirst();
-      if (!anyPatient && requestingUser?.id) {
-        const uhid = `UHID-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
-        anyPatient = await this.prisma.patientProfile.create({
-          data: {
-            userId: requestingUser.id,
-            gender: 'OTHER',
-            dateOfBirth: new Date('2000-01-01'),
-            bloodGroup: 'UNKNOWN',
-            phone: '+91 9800000000',
-            address: `UHID: ${uhid}`,
-          },
-        });
-      }
-      if (anyPatient) {
-        dto.patientId = anyPatient.id;
-      }
+      throw new BadRequestException('Patient ID (patientId) is required to book an appointment.');
     }
 
     // Patient security validation

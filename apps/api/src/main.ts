@@ -8,9 +8,47 @@ import { RateLimiterGuard } from './common/guards/rate-limiter.guard';
 import { HospitalTenantGuard } from './common/guards/hospital-tenant.guard';
 import { SecurityAuditInterceptor } from './common/interceptors/security-audit.interceptor';
 import { InputSanitizerMiddleware } from './common/middleware/input-sanitizer.middleware';
+import { validateProductionEnvironment } from './common/utils/jwt-secret.util';
 
 async function bootstrap() {
+  validateProductionEnvironment();
   const app = await NestFactory.create(AppModule, { rawBody: true });
+
+  // Lightweight zero-dependency cookie parser + double-submit CSRF check for cookie-authenticated mutations
+  app.use((req: any, res: any, next: any) => {
+    const cookies: Record<string, string> = {};
+    const rawCookie = req.headers?.cookie;
+    if (typeof rawCookie === 'string') {
+      for (const pair of rawCookie.split(';')) {
+        const idx = pair.indexOf('=');
+        if (idx > 0) {
+          const k = pair.slice(0, idx).trim();
+          const v = decodeURIComponent(pair.slice(idx + 1).trim());
+          cookies[k] = v;
+        }
+      }
+    }
+    req.cookies = cookies;
+
+    const method = (req.method || 'GET').toUpperCase();
+    const isMutating = !['GET', 'HEAD', 'OPTIONS'].includes(method);
+    const usesCookieAuth = Boolean(cookies.medinexa_access_token) && !req.headers?.authorization;
+    const reqUrl: string = (req.originalUrl || req.url || '').split('?')[0];
+    const isCsrfExempt =
+      reqUrl.includes('/auth/login') ||
+      reqUrl.includes('/auth/register') ||
+      reqUrl.includes('/auth/refresh') ||
+      reqUrl.includes('/webhooks/');
+
+    if (isMutating && usesCookieAuth && !isCsrfExempt) {
+      const csrfCookie = cookies.medinexa_csrf;
+      const csrfHeader = req.headers?.['x-csrf-token'];
+      if (!csrfCookie || !csrfHeader || csrfCookie !== csrfHeader) {
+        return res.status(403).json({ statusCode: 403, message: 'Invalid or missing CSRF token.' });
+      }
+    }
+    next();
+  });
 
   // Register global structured exception filter with error logging
   app.useGlobalFilters(new HttpExceptionFilter());
@@ -118,6 +156,8 @@ async function bootstrap() {
       'X-Correlation-ID',
       'x-correlation-id',
       'X-Request-ID',
+      'X-CSRF-Token',
+      'X-Operational-Reason',
     ],
     exposedHeaders: ['X-Response-Time', 'Content-Disposition', 'X-Correlation-ID'],
   });

@@ -1,4 +1,5 @@
-import { Controller, Get, Post, Body, Param, Query } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Query, HttpCode, HttpStatus, UseGuards } from '@nestjs/common';
+import { RateLimiterGuard } from '../common/guards/rate-limiter.guard';
 import { PublicService } from './public.service';
 import { OrganizationService } from '../organization/organization.service';
 import { PublicDoctorQueryDto } from './dto/public-doctor-query.dto';
@@ -58,5 +59,24 @@ export class PublicController {
   @Post('appointments/book')
   async bookGuestAppointment(@Body() dto: CreateGuestBookingDto) {
     return this.publicService.bookGuestAppointment(dto);
+  }
+
+  @Post('demo-enquiry')
+  @UseGuards(RateLimiterGuard)
+  @HttpCode(HttpStatus.CREATED)
+  async submitDemoEnquiry(
+    @Body()
+    dto: {
+      fullName: string;
+      workEmail: string;
+      organizationName: string;
+      facilityType?: string;
+      phone?: string;
+      message?: string;
+      consentAccepted: boolean;
+      website?: string; // Honeypot spam trap
+    },
+  ) {
+    return this.publicService.submitDemoEnquiry(dto);
   }
 }

@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   ForbiddenException,
+  BadRequestException,
   Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
@@ -51,28 +52,52 @@ export class ClinicalCopilotService {
       select: { id: true },
     });
     if (doctor) return doctor.id;
-    const firstDoc = await this.prisma.doctorProfile.findFirst({ select: { id: true } });
-    return firstDoc?.id || user.id;
+
+    const userRole = (user.roleCode || user.role?.code || '').toString().toUpperCase();
+    if (userRole === RoleCode.MEDINEXA_ADMIN || userRole === 'SUPER_ADMIN') {
+      throw new BadRequestException('Doctor profile context is required to author clinical documentation.');
+    }
+    throw new ForbiddenException('Access denied: Active physician profile required for Clinical Copilot.');
+  }
+
+  private async resolveAuthorizedFacilityId(dtoFacilityId: string | undefined, patientId: string | undefined, user: any): Promise<string> {
+    if (!patientId) {
+      throw new BadRequestException('Patient ID (patientId) is required for Clinical Copilot operations.');
+    }
+    const facilityId = dtoFacilityId || user.facilityId || user.doctorProfile?.facilityId || user.facility?.id;
+    if (!facilityId) {
+      throw new BadRequestException('Facility context is required for Clinical Copilot operations.');
+    }
+    this.checkFacilityIsolation(facilityId, user);
+
+    const userRole = (user.roleCode || user.role?.code || '').toString().toUpperCase();
+    if (userRole !== RoleCode.MEDINEXA_ADMIN && userRole !== 'SUPER_ADMIN' && (this.prisma as any).patientProfile?.findUnique) {
+      const patient = await (this.prisma as any).patientProfile.findUnique({
+        where: { id: patientId },
+        include: { user: { select: { facilityId: true } } },
+      });
+      if (!patient) {
+        throw new NotFoundException(`Patient #${patientId} not found.`);
+      }
+      if (patient.user?.facilityId && patient.user.facilityId !== facilityId) {
+        throw new ForbiddenException('Cross-facility patient access denied in Clinical Copilot.');
+      }
+    }
+
+    return facilityId;
   }
 
   async generateSoapNote(dto: GenerateSoapNoteDto, user: any, ipAddress?: string) {
     this.checkDoctorOrAdminRole(user);
     const doctorId = await this.getDoctorProfileId(user);
-    let facilityId = dto.facilityId || user.facilityId || user.facility?.id;
-
-    if (!facilityId) {
-      const firstFac = await this.prisma.facility.findFirst({ select: { id: true } });
-      facilityId = firstFac?.id;
-    }
-
-    this.checkFacilityIsolation(facilityId, user);
+    const facilityId = await this.resolveAuthorizedFacilityId(dto.facilityId, dto.patientId, user);
 
     const subjective = `PATIENT SUBJECTIVE STATEMENT:\nChief Complaint: ${dto.chiefComplaint}.\nAssociated Symptoms: ${dto.symptoms}.`;
     const objective = `CLINICAL OBJECTIVE OBSERVATIONS:\nPhysical Findings: ${dto.observations || 'N/A'}.\nCurrent Medications: ${dto.medications || 'None reported'}.`;
-    const assessment = `DIAGNOSTIC ASSESSMENT:\nPrimary Diagnosis: ${dto.diagnosis}.\nClinical Severity: Moderate to Acute.`;
-    const plan = `TREATMENT & CARE PLAN:\n1. Continue prescribed pharmacotherapy (${dto.medications || 'Standard regimen'}).\n2. Clinical vitals reassessment in 24 hours.\n3. Return for OPD follow-up in 7 days.`;
+    const assessment = `DIAGNOSTIC ASSESSMENT:\nPrimary Diagnosis: ${dto.diagnosis}.\nClinical Severity: Pending attending physician verification.`;
+    const plan = `TREATMENT & CARE PLAN:\n1. Review prescribed pharmacotherapy (${dto.medications || 'Not specified'}).\n2. Clinical vitals reassessment as ordered by attending physician.\n3. Schedule OPD follow-up per clinical judgment.`;
 
-    const generatedContent = `[SOAP NOTE]\n\nS: ${subjective}\n\nO: ${objective}\n\nA: ${assessment}\n\nP: ${plan}`;
+    const generatedContent = `[AI-ASSISTED DRAFT — REQUIRES ATTENDING PHYSICIAN REVIEW AND SIGN-OFF]\n\n[SOAP NOTE]\n\nS: ${subjective}\n\nO: ${objective}\n\nA: ${assessment}\n\nP: ${plan}`;
 
     const summary = await this.prisma.aiGeneratedSummary.create({
       data: {
@@ -109,16 +134,9 @@ export class ClinicalCopilotService {
   async generateDischargeSummary(dto: GenerateDischargeSummaryDto, user: any, ipAddress?: string) {
     this.checkDoctorOrAdminRole(user);
     const doctorId = await this.getDoctorProfileId(user);
-    let facilityId = dto.facilityId || user.facilityId || user.facility?.id;
+    const facilityId = await this.resolveAuthorizedFacilityId(dto.facilityId, dto.patientId, user);
 
-    if (!facilityId) {
-      const firstFac = await this.prisma.facility.findFirst({ select: { id: true } });
-      facilityId = firstFac?.id;
-    }
-
-    this.checkFacilityIsolation(facilityId, user);
-
-    const generatedContent = `[CLINICAL DISCHARGE SUMMARY]\n\nDIAGNOSIS:\n${dto.diagnosisSummary}\n\nTREATMENT SUMMARY:\n${dto.treatmentSummary}\n\nDISCHARGE INSTRUCTIONS:\n${dto.dischargeInstructions}\n\nFOLLOW-UP PLAN:\n${dto.followUpPlan}`;
+    const generatedContent = `[AI-ASSISTED DRAFT — REQUIRES ATTENDING PHYSICIAN REVIEW AND SIGN-OFF]\n\n[CLINICAL DISCHARGE SUMMARY]\n\nDIAGNOSIS:\n${dto.diagnosisSummary}\n\nTREATMENT SUMMARY:\n${dto.treatmentSummary}\n\nDISCHARGE INSTRUCTIONS:\n${dto.dischargeInstructions}\n\nFOLLOW-UP PLAN:\n${dto.followUpPlan}`;
 
     const summary = await this.prisma.aiGeneratedSummary.create({
       data: {
@@ -150,14 +168,7 @@ export class ClinicalCopilotService {
   async runRiskAnalysis(dto: RiskAnalysisDto, user: any, ipAddress?: string) {
     this.checkDoctorOrAdminRole(user);
     const doctorId = await this.getDoctorProfileId(user);
-    let facilityId = dto.facilityId || user.facilityId || user.facility?.id;
-
-    if (!facilityId) {
-      const firstFac = await this.prisma.facility.findFirst({ select: { id: true } });
-      facilityId = firstFac?.id;
-    }
-
-    this.checkFacilityIsolation(facilityId, user);
+    const facilityId = await this.resolveAuthorizedFacilityId(dto.facilityId, dto.patientId, user);
 
     let riskScore = 25;
     let severity: string = RecommendationSeverity.LOW;

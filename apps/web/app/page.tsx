@@ -47,7 +47,7 @@ export default function LandingPage() {
     { title: 'Insurance Claims & TPA', desc: 'EDI 837 claim filing, real-time pre-authorizations, adjudication, and settlement aging.', icon: <Shield className="w-5 h-5 text-blue-600" /> },
     { title: 'Billing & Revenue Cycle', desc: 'Itemized charge capture, insurance copays, automated invoicing, and reconciliation.', icon: <CreditCard className="w-5 h-5 text-emerald-600" /> },
     { title: 'Telemedicine Virtual Suite', desc: 'HD WebRTC encrypted video visits, in-call vitals telemetry, and digital prescriptions.', icon: <Video className="w-5 h-5 text-purple-600" /> },
-    { title: 'Ayushman Bharat (ABHA / ABDM)', desc: 'Verified 14-digit ABHA ID linking, paperless EHR exchange, and National Health Authority compliant PHR.', icon: <ShieldCheck className="w-5 h-5 text-emerald-500" /> },
+    { title: 'Ayushman Bharat (ABHA / ABDM)', desc: '14-digit ABHA ID workflow integration, paperless EHR exchange, and ABDM-ready PHR architecture (requires NHA onboarding).', icon: <ShieldCheck className="w-5 h-5 text-emerald-500" /> },
     { title: 'Clinical AI Assistant', desc: 'Ambient SOAP note transcription, CDS drug-drug screening, and predictive bed census.', icon: <Bot className="w-5 h-5 text-cyan-600" /> },
     { title: 'Operational Analytics', desc: 'Executive KPI telemetry, doctor productivity, bed turnover, and financial forecasting.', icon: <TrendingUp className="w-5 h-5 text-amber-500" /> },
   ];
@@ -57,64 +57,64 @@ export default function LandingPage() {
       id: 'command-center',
       label: 'Command Center',
       tag: 'Hospital Operations',
-      headline: 'Real-time executive situational awareness across every department.',
+      headline: 'Real-time operational visibility across wards, beds, and queues.',
       metrics: [
-        { label: 'Bed Occupancy', val: '86.4%' },
-        { label: 'Avg Triage Wait', val: '7.8 mins' },
-        { label: 'Claims Clean-Rate', val: '94.2%' },
+        { label: 'Bed Telemetry', val: 'Live' },
+        { label: 'Queue Tracking', val: 'OPD + ER' },
+        { label: 'Audit Trail', val: 'Role-Scoped' },
       ],
       previewPoints: [
         'Live emergency and inpatient ward census synchronization',
-        'Health Monitoring Center with continuous vital deterioration detection and alert triage',
-        'Financial revenue cycle telemetry integrated directly with payer EDI channels',
+        'Bed allocation, cleaning, and discharge clearance workflow tracking',
+        'Facility-isolated revenue, billing, and invoice reconciliation',
       ],
     },
     {
       id: 'clinical-workstation',
       label: 'Doctor Workstation',
       tag: 'Clinical Care',
-      headline: 'Frictionless clinical documentation with ambient decision intelligence.',
+      headline: 'Structured clinical documentation with physician-signed records.',
       metrics: [
-        { label: 'SOAP Note Speed', val: '2.5x faster' },
-        { label: 'Diagnostic Accuracy', val: '99.8%' },
-        { label: 'Queue Throughput', val: '+28%' },
+        { label: 'Clinical Notes', val: 'Signed + Versioned' },
+        { label: 'Drug Screening', val: 'CDSS Checks' },
+        { label: 'Telemedicine', val: 'WebRTC Video' },
       ],
       previewPoints: [
-        'Integrated patient 360 view with timeline of encounters and lab trends',
-        'Real-time Guardian Telemetry risk stream with 1-click video consult and ambulance dispatch',
-        'One-click e-Prescriptions with master formulary and allergy cross-checking',
+        'Integrated patient 360 view with encounter timeline and lab trends',
+        'Clinician-reviewed SOAP note drafts and versioned amendments',
+        'e-Prescriptions linked directly to pharmacy dispensing and inventory',
       ],
     },
     {
       id: 'diagnostic-lab',
       label: 'Diagnostic Lab',
       tag: 'Pathology & Imaging',
-      headline: 'Automated sample pipeline with sub-30-minute critical turnaround.',
+      headline: 'Barcoded sample tracking with pathologist verification gates.',
       metrics: [
-        { label: 'STAT TAT', val: '26 mins' },
-        { label: 'Analyzer Uptime', val: '99.9%' },
-        { label: 'Auto-Verification', val: '84.0%' },
+        { label: 'Sample Pipeline', val: 'Order to Report' },
+        { label: 'Critical Alerts', val: 'Auto-Flagged' },
+        { label: 'Storage', val: 'Quarantine-Gated' },
       ],
       previewPoints: [
-        'End-to-end barcoded specimen intake and bidirectional analyzer interfacing',
-        'Automated critical panic value notification direct to attending physician mobile',
-        'Digital pathology report generation with normal reference interval meters',
+        'Specimen tracking from collection through verification and release',
+        'Critical lab value alerts routed to attending clinicians',
+        'Signed diagnostic reports synced directly to the Patient Portal',
       ],
     },
     {
       id: 'patient-portal',
       label: 'Patient Portal',
       tag: 'Digital Front Door',
-      headline: 'Modern 24/7 self-service portal empowering patients and families.',
+      headline: 'Mobile-first access to appointments, prescriptions, and bills.',
       metrics: [
-        { label: 'Patient Adoption', val: '91.2%' },
-        { label: 'Telehealth Rating', val: '4.9 / 5' },
-        { label: 'Online Bill Pay', val: '78.5%' },
+        { label: 'Appointments', val: 'OPD + Video' },
+        { label: 'Medical Records', val: 'EHR Timeline' },
+        { label: 'Payments', val: 'Razorpay Verified' },
       ],
       previewPoints: [
-        'Instant doctor consultation booking with interactive slot calendars',
-        'Live 0–100 Health Score meter, biometrics surveillance, and floating emergency SOS beacon',
-        'Verified Ayushman Bharat ABHA card generation and longitudinal EHR record downloads',
+        'Doctor discovery and real-time slot booking with payment confirmation',
+        'Prescriptions, medication schedules, and verified lab reports',
+        'Explicit patient consent management and billing receipts',
       ],
     },
   ];
@@ -183,20 +183,34 @@ export default function LandingPage() {
             {/* Left Column: Hero Copy & Actions */}
             <div className="lg:col-span-7 space-y-6">
               <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-900 text-blue-700 dark:text-blue-300 text-xs font-bold shadow-xs">
-                <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 animate-pulse" />
-                <span>MediNexa v1.0 — AI-Powered Healthcare Operating System</span>
+                <span>Connected Hospital Operating System for Clinics &amp; Hospitals</span>
               </div>
 
               <h1 className="text-4xl sm:text-5xl lg:text-[54px] font-extrabold text-slate-950 dark:text-white tracking-tight leading-[1.12]">
-                MEDINEXA <br />
-                <span className="text-2xl sm:text-3xl lg:text-4xl text-blue-600 dark:text-blue-400 font-bold block mt-1">
-                  Your healthcare, connected.
+                One platform.{' '}
+                <span className="text-blue-600 dark:text-blue-400 block mt-1">
+                  Better connected healthcare.
                 </span>
               </h1>
 
               <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 max-w-xl font-normal leading-relaxed">
-                Unifying 15 Hospital Roles, Live Bed Logistics, AI Predictive Clinical Risk, NABL Diagnostics, and Ayushman Bharat (ABHA) Integration.
+                Unifying OPD appointments, IPD bed management, clinical EHR, pharmacy, diagnostics, billing, telemedicine, and patient portals in one multi-tenant healthcare platform.
               </p>
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <Link
+                  href="/request-demo"
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold shadow-sm transition"
+                >
+                  Book a Demo <ArrowRight className="w-4 h-4" />
+                </Link>
+                <Link
+                  href="/platform"
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 transition"
+                >
+                  Explore Platform
+                </Link>
+              </div>
 
               {/* Primary Portals & Facility Discovery Selection */}
               <div className="pt-2 space-y-3">
@@ -346,11 +360,11 @@ export default function LandingPage() {
                   <Stethoscope className="w-6 h-6" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-                    99.8%
+                  <div className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
+                    Clinician-Signed
                   </div>
                   <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                    Diagnostic Accuracy
+                    Diagnostic &amp; EHR Workflow
                   </div>
                 </div>
               </div>
@@ -361,14 +375,14 @@ export default function LandingPage() {
                   <HeartPulse className="w-6 h-6" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
-                    <span>92/100</span>
+                  <div className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
+                    <span>Tenant-Isolated</span>
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 uppercase">
-                      Healthy
+                      RBAC
                     </span>
                   </div>
                   <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                    Live Health Score • Guardian Active
+                    Multi-Facility Clinical Access
                   </div>
                 </div>
               </div>
@@ -546,7 +560,7 @@ export default function LandingPage() {
             {/* Metrics Snapshot Card */}
             <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 space-y-6">
               <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                Measurable Impact Metrics
+                Illustrative Target Benchmarks
               </div>
 
               <div className="grid grid-cols-3 gap-4">
@@ -563,7 +577,7 @@ export default function LandingPage() {
               </div>
 
               <div className="p-4 rounded-xl bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/60 text-xs text-blue-900 dark:text-blue-300 font-medium">
-                💡 All workstation workflows operate with sub-second latency and zero double-entry requirement.
+                💡 Illustrative platform benchmarks — live facility KPIs are computed directly from each hospital tenant&apos;s clinical and operational records.
               </div>
             </div>
           </div>

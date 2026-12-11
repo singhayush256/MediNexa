@@ -16,3 +16,8 @@ export * from './ThemeToggle';
 export * from './NotificationCenter';
 export * from './CommandPalette';
 export * from './RoleSwitcherModal';
+export * from './Badge';
+export * from './StateFeedback';
+export * from './Pagination';
+export * from './Tabs';
+export * from './RouteBoundaries';

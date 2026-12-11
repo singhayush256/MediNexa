@@ -15,7 +15,7 @@ import {
   CheckCircle2,
   AlertCircle,
 } from 'lucide-react';
-import { Button, Card, CardHeader, CardTitle, CardContent, StatCard } from '@/components/ui';
+import { Button, Card, CardHeader, CardTitle, CardContent, StatCard, ErrorRetryState } from '@/components/ui';
 import { getApiBaseUrl, fetchWithTimeout } from '@/lib/api-config';
 import { getSuperAdminHospitalsList } from '@/lib/hospital-canonical-data';
 
@@ -40,32 +40,26 @@ export default function SuperAdminDashboardPage() {
 
       try {
         const [overviewRes, hospitalsRes] = await Promise.all([
-          fetchWithTimeout(`${apiUrl}/super-admin/overview`, { headers }, 5000),
-          fetchWithTimeout(`${apiUrl}/super-admin/hospitals`, { headers }, 5000),
+          fetchWithTimeout(`${apiUrl}/super-admin/overview`, { credentials: 'include', headers }, 5000),
+          fetchWithTimeout(`${apiUrl}/super-admin/hospitals`, { credentials: 'include', headers }, 5000),
         ]);
 
         if (overviewRes.ok) {
           ov = await overviewRes.json();
+        } else {
+          setError(`Platform metrics unavailable (${overviewRes.status}).`);
         }
         if (hospitalsRes.ok) {
           hospData = await hospitalsRes.json();
         }
       } catch {
-        // Cold start or local fallback
+        setError('Unable to reach platform overview endpoint.');
       }
 
-      setOverview(
-        ov || {
-          totalPlatformGmv: 1845000,
-          totalFacilities: 2,
-          totalUsers: 148,
-          totalDoctors: 12,
-          totalPatients: 105,
-          systemHealth: { databaseLatencyMs: 6, heapUsedMb: 52 },
-        }
-      );
+      setOverview(ov);
       setHospitals(getSuperAdminHospitalsList(hospData));
     } catch (err: any) {
+      setError(err?.message || 'Unable to load platform administration metrics.');
       setHospitals(getSuperAdminHospitalsList([]));
     } finally {
       setLoading(false);
@@ -78,6 +72,13 @@ export default function SuperAdminDashboardPage() {
 
   return (
     <div className="space-y-6">
+      {error && (
+        <ErrorRetryState
+          title="Platform Telemetry Unavailable"
+          message={error}
+          onRetry={fetchDashboardData}
+        />
+      )}
       {/* Header Banner */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>

@@ -475,7 +475,7 @@ export class CdssService {
       },
     });
 
-    this.logger.log(`[CDSS] Recorded allergy ${allergy.allergen} for Patient #${patient.id}`);
+    this.logger.log(`[CDSS] Recorded allergy #${allergy.id} for Patient #${patient.id}`);
     return allergy;
   }
 

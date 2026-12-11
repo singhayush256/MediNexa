@@ -30,6 +30,7 @@ export async function apiFetch<T = any>(
       }
 
       let token: string | null = null;
+      let csrfToken: string | null = null;
       if (typeof window !== 'undefined') {
         token =
           localStorage.getItem('medinexa_token') ||
@@ -37,6 +38,9 @@ export async function apiFetch<T = any>(
           (typeof document !== 'undefined'
             ? document.cookie.match(/medinexa_token=([^;]+)/)?.[1] || null
             : null);
+        if (typeof document !== 'undefined') {
+          csrfToken = document.cookie.match(/medinexa_csrf=([^;]+)/)?.[1] || null;
+        }
       }
 
       const headers: Record<string, string> = {
@@ -48,11 +52,17 @@ export async function apiFetch<T = any>(
         headers['Authorization'] = `Bearer ${token}`;
       }
 
+      const method = (options.method || 'GET').toUpperCase();
+      if (csrfToken && !['GET', 'HEAD', 'OPTIONS'].includes(method) && !headers['X-CSRF-Token']) {
+        headers['X-CSRF-Token'] = decodeURIComponent(csrfToken);
+      }
+
       const { timeoutMs: _, retries: __, ...fetchInit } = options;
 
       const response = await fetchWithTimeout(
         url,
         {
+          credentials: 'include',
           ...fetchInit,
           headers,
         },

@@ -7,11 +7,12 @@ import { PaymentStatus, InvoiceStatus, PaymentMethod, AppointmentStatus, Session
 import { RoleCode } from '@medinexa/types';
 
 export interface CreateOrderDto {
-  amount: number; // in Rupees
+  amount?: number; // in Rupees (optional when entityId carries authoritative server price)
   context: 'APPOINTMENT' | 'CONSULTATION' | 'LAB' | 'PHARMACY' | 'ADMISSION_ADVANCE';
   patientId: string;
   facilityId?: string;
-  entityId?: string; // appointmentId, labOrderId, prescriptionId, admissionId
+  entityId?: string; // appointmentId, labOrderId, prescriptionId, admissionId, invoiceId
+  idempotencyKey?: string;
   notes?: string;
 }
 
@@ -40,18 +41,6 @@ export interface RefundPaymentDto {
 @Injectable()
 export class PaymentService {
   private readonly logger = new Logger(PaymentService.name);
-  private readonly pendingOrders = new Map<
-    string,
-    {
-      amount: number;
-      patientId: string;
-      facilityId: string;
-      context: string;
-      entityId?: string;
-      isDemo: boolean;
-      createdAt: number;
-    }
-  >();
 
   private getRoleCode(user: any): string {
     return (user?.roleCode || user?.role?.code || '').toUpperCase();
@@ -90,20 +79,135 @@ export class PaymentService {
   }
 
   /**
+   * Explicit Payment Mode:
+   * - LIVE: NODE_ENV === 'production' (never simulates; requires real Razorpay keys)
+   * - TEST: Razorpay test credentials (rzp_test_*) when DEMO_PAYMENT_MODE !== 'true'
+   * - DEMO: Local non-production simulation (never allowed in production)
+   */
+  public getPaymentMode(): 'LIVE' | 'TEST' | 'DEMO' {
+    if (process.env.NODE_ENV === 'production') {
+      return 'LIVE';
+    }
+    if (process.env.DEMO_PAYMENT_MODE === 'true' || process.env.DEMO_MODE === 'true') {
+      return 'DEMO';
+    }
+    const key = process.env.RAZORPAY_KEY_ID || '';
+    const secret = process.env.RAZORPAY_KEY_SECRET || '';
+    if (key.startsWith('rzp_test_') && secret) {
+      return 'TEST';
+    }
+    return 'DEMO';
+  }
+
+  /**
    * Safe Demo Payment Mode
    * Strictly disabled in production environments.
    */
   public isDemoMode(): boolean {
-    if (process.env.NODE_ENV === 'production') {
-      return false;
+    return this.getPaymentMode() === 'DEMO';
+  }
+
+  private async resolveTaxConfiguration(facilityId: string | undefined, category: string, organizationId?: string) {
+    if ((this.prisma as any).taxConfiguration?.findFirst) {
+      const facilityRule = facilityId
+        ? await (this.prisma as any).taxConfiguration
+          .findFirst({ where: { facilityId, category, isActive: true } })
+          .catch(() => null)
+        : null;
+      const orgRule =
+        !facilityRule && organizationId
+          ? await (this.prisma as any).taxConfiguration
+            .findFirst({ where: { organizationId, facilityId: null, category, isActive: true } })
+            .catch(() => null)
+          : null;
+      const rule = facilityRule || orgRule;
+      if (rule) {
+        return {
+          rateBps: Number(rule.rateBps) || 0,
+          hsnSacCode: rule.hsnSacCode || 'SAC 999311',
+          serviceCategory: `${rule.taxName} (${(Number(rule.rateBps) / 100).toFixed(2)}%)`,
+        };
+      }
     }
-    return (
-      process.env.DEMO_PAYMENT_MODE === 'true' ||
-      process.env.DEMO_MODE === 'true' ||
-      !process.env.RAZORPAY_KEY_ID ||
-      !process.env.RAZORPAY_KEY_SECRET ||
-      process.env.NODE_ENV !== 'production'
-    );
+
+    // Validated Indian healthcare tax defaults when no facility override is configured
+    if (category === 'PHARMACY') {
+      return { rateBps: 1200, hsnSacCode: 'HSN 3004', serviceCategory: 'Pharmaceutical Drugs & Medicines' };
+    }
+    if (category === 'LAB') {
+      return { rateBps: 500, hsnSacCode: 'SAC 999312', serviceCategory: 'Clinical Pathology & Diagnostic Imaging' };
+    }
+    if (category === 'SAAS_SUBSCRIPTION') {
+      return { rateBps: 1800, hsnSacCode: 'SAC 998314', serviceCategory: 'B2B Healthcare SaaS Subscription' };
+    }
+    return { rateBps: 0, hsnSacCode: 'SAC 999311', serviceCategory: 'Clinical Outpatient Services (Exempt)' };
+  }
+
+  private computeTaxFromMinor(totalMinor: number, rateBps: number) {
+    if (rateBps <= 0) {
+      return { taxableMinor: totalMinor, taxMinor: 0, cgstMinor: 0, sgstMinor: 0 };
+    }
+    const taxableMinor = Math.round((totalMinor * 10000) / (10000 + rateBps));
+    const taxMinor = totalMinor - taxableMinor;
+    const cgstMinor = Math.floor(taxMinor / 2);
+    const sgstMinor = taxMinor - cgstMinor;
+    return { taxableMinor, taxMinor, cgstMinor, sgstMinor };
+  }
+
+  private async resolveAuthoritativeAmount(dto: CreateOrderDto, patientId: string, facilityId: string): Promise<number> {
+    let authoritativeAmount = Number(dto.amount || 0);
+
+    if (dto.entityId) {
+      const existingInvoice = await this.prisma.billingInvoice.findUnique({
+        where: { id: dto.entityId },
+      });
+      if (existingInvoice) {
+        if (existingInvoice.patientId !== patientId) {
+          throw new ForbiddenException('Invoice does not belong to the specified patient.');
+        }
+        return existingInvoice.balanceDue > 0 ? existingInvoice.balanceDue : existingInvoice.totalAmount;
+      }
+
+      if (dto.context === 'APPOINTMENT' || dto.context === 'CONSULTATION') {
+        const appt = await (this.prisma as any).appointment
+          ?.findUnique?.({
+            where: { id: dto.entityId },
+            include: { doctor: true },
+          })
+          .catch(() => null);
+        if (appt) {
+          if (appt.patientId !== patientId) {
+            throw new ForbiddenException('Appointment does not belong to the specified patient.');
+          }
+          if (appt.facilityId && appt.facilityId !== facilityId) {
+            throw new ForbiddenException('Appointment does not belong to the specified hospital facility.');
+          }
+          const serverFee = Number(appt.consultationFee || appt.doctor?.consultationFee || 0);
+          if (serverFee > 0) {
+            return serverFee;
+          }
+        }
+      }
+
+      if (dto.context === 'LAB') {
+        const labOrder = await (this.prisma as any).labOrder
+          ?.findUnique?.({ where: { id: dto.entityId } })
+          .catch(() => null);
+        if (labOrder) {
+          if (labOrder.patientId !== patientId) {
+            throw new ForbiddenException('Lab order does not belong to the specified patient.');
+          }
+          if (Number(labOrder.totalAmount || 0) > 0) {
+            return Number(labOrder.totalAmount);
+          }
+        }
+      }
+    }
+
+    if (!authoritativeAmount || authoritativeAmount <= 0) {
+      throw new BadRequestException('Payment amount must be greater than zero.');
+    }
+    return authoritativeAmount;
   }
 
   // Razorpay Key Credentials with production fail-closed security and Demo Mode support
@@ -135,16 +239,12 @@ export class PaymentService {
     private readonly prisma: PrismaService,
     @Optional() private readonly notificationService?: NotificationService,
     @Optional() private readonly clinicalEventBus?: ClinicalEventBusService,
-  ) {}
+  ) { }
 
   /**
-   * 1. Create a Payment Order (with non-production Demo Mode Support)
+   * 1. Create a Durable Payment Order (LIVE / TEST / DEMO)
    */
   async createOrder(dto: CreateOrderDto, requestingUser?: any) {
-    if (!dto.amount || dto.amount <= 0) {
-      throw new BadRequestException('Payment amount must be greater than zero.');
-    }
-
     const patient = await this.prisma.patientProfile.findUnique({
       where: { id: dto.patientId },
       include: { user: true },
@@ -153,9 +253,11 @@ export class PaymentService {
       throw new BadRequestException('Patient not found.');
     }
 
-    const facility =
-      (dto.facilityId && (await this.prisma.facility.findUnique({ where: { id: dto.facilityId } }))) ||
-      (await this.prisma.facility.findFirst());
+    const resolvedFacilityId = dto.facilityId || this.getUserFacilityId(requestingUser);
+    if (!resolvedFacilityId) {
+      throw new BadRequestException('Hospital facilityId is required to create a payment order.');
+    }
+    const facility = await this.prisma.facility.findUnique({ where: { id: resolvedFacilityId } });
 
     if (!facility) {
       throw new BadRequestException('Hospital facility not found.');
@@ -165,64 +267,139 @@ export class PaymentService {
       this.assertPatientOwnershipOrStaffFacility(requestingUser, patient, facility.id);
     }
 
-    // If an existing invoice is referenced, derive authoritative amount from server DB
-    let authoritativeAmount = Number(dto.amount);
-    if (dto.entityId) {
-      const existingInvoice = await this.prisma.billingInvoice.findUnique({
-        where: { id: dto.entityId },
-      });
-      if (existingInvoice) {
-        if (existingInvoice.patientId !== patient.id) {
-          throw new ForbiddenException('Invoice does not belong to the specified patient.');
-        }
-        authoritativeAmount =
-          existingInvoice.balanceDue > 0 ? existingInvoice.balanceDue : existingInvoice.totalAmount;
+    if (dto.idempotencyKey && (this.prisma as any).paymentOrder?.findUnique) {
+      const existingOrder = await (this.prisma as any).paymentOrder
+        .findUnique({ where: { idempotencyKey: dto.idempotencyKey } })
+        .catch(() => null);
+      if (existingOrder) {
+        const tax = this.computeTaxFromMinor(existingOrder.amountMinor, existingOrder.taxRateBps || 0);
+        return {
+          orderId: existingOrder.providerOrderId,
+          amount: existingOrder.amountMinor / 100,
+          amountInPaise: existingOrder.amountMinor,
+          currency: existingOrder.currency,
+          keyId: this.getRazorpayKeyId(),
+          context: existingOrder.context,
+          mode: existingOrder.mode,
+          isDemo: existingOrder.mode === 'DEMO',
+          demoNotice: existingOrder.mode === 'DEMO' ? 'DEMO — NO REAL MONEY TRANSACTION' : undefined,
+          taxBreakdown: {
+            subtotal: tax.taxableMinor / 100,
+            gstRate: `${((existingOrder.taxRateBps || 0) / 100).toFixed(2)}%`,
+            cgst: tax.cgstMinor / 100,
+            sgst: tax.sgstMinor / 100,
+            totalTax: tax.taxMinor / 100,
+            totalAmount: existingOrder.amountMinor / 100,
+          },
+          idempotentReplay: true,
+        };
       }
     }
 
-    // Amount in Paise (INR smallest unit: 1 INR = 100 paise)
+    const authoritativeAmount = await this.resolveAuthoritativeAmount(dto, patient.id, facility.id);
     const amountInPaise = Math.round(authoritativeAmount * 100);
     const orderTimestamp = Date.now();
-    const isDemo = this.isDemoMode();
-    const razorpayOrderId = isDemo
-      ? `DEMO_ORD_${orderTimestamp}_${crypto.randomBytes(4).toString('hex')}`
-      : `order_mdnx_${orderTimestamp}_${crypto.randomBytes(4).toString('hex')}`;
+    const mode = this.getPaymentMode();
+    const isDemo = mode === 'DEMO';
 
-    this.pendingOrders.set(razorpayOrderId, {
+    const taxConfig = await this.resolveTaxConfiguration(facility.id, dto.context, (facility as any).organizationId);
+    const taxMinorCalc = this.computeTaxFromMinor(amountInPaise, taxConfig.rateBps);
+
+    let razorpayOrderId: string;
+    if (isDemo) {
+      razorpayOrderId = `DEMO_ORD_${orderTimestamp}_${crypto.randomBytes(4).toString('hex')}`;
+    } else {
+      const keyId = this.getRazorpayKeyId();
+      const keySecret = this.getRazorpayKeySecret();
+      const authHeader = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+      const rzpResponse = await fetch('https://api.razorpay.com/v1/orders', {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${authHeader}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          amount: amountInPaise,
+          currency: 'INR',
+          receipt: `mdnx_${orderTimestamp}_${crypto.randomBytes(3).toString('hex')}`,
+          notes: {
+            context: dto.context,
+            patientId: patient.id,
+            facilityId: facility.id,
+            entityId: dto.entityId || '',
+          },
+        }),
+      });
+      if (!rzpResponse.ok) {
+        const errText = await rzpResponse.text().catch(() => 'Razorpay API error');
+        this.logger.error(`Razorpay order creation failed (${rzpResponse.status}): ${errText}`);
+        throw new BadRequestException('Unable to create Razorpay payment order with payment provider.');
+      }
+      const rzpOrder: any = await rzpResponse.json();
+      if (!rzpOrder?.id) {
+        throw new BadRequestException('Invalid response from Razorpay Orders API.');
+      }
+      razorpayOrderId = rzpOrder.id;
+    }
+
+    const pendingPayload = {
       amount: authoritativeAmount,
+      amountMinor: amountInPaise,
       patientId: patient.id,
       facilityId: facility.id,
       context: dto.context,
       entityId: dto.entityId,
+      mode,
       isDemo,
+      taxRateBps: taxConfig.rateBps,
+      taxAmountMinor: taxMinorCalc.taxMinor,
       createdAt: orderTimestamp,
-    });
+    };
 
-    // GST calculation preview based on healthcare category
-    let gstRate = 0;
-    let hsnSacCode = 'SAC 999311';
-    let serviceCategory = 'Healthcare Services (Exempt)';
-
-    if (dto.context === 'PHARMACY') {
-      gstRate = 0.12; // 12% GST on medicines (6% CGST + 6% SGST)
-      hsnSacCode = 'HSN 3004';
-      serviceCategory = 'Pharmaceutical Drugs & Medicines';
-    } else if (dto.context === 'LAB') {
-      gstRate = 0.05; // 5% GST or exempt depending on clinical panel
-      hsnSacCode = 'SAC 999312';
-      serviceCategory = 'Clinical Pathology & Diagnostic Imaging';
-    } else {
-      gstRate = 0.00; // OPD & Consultations exempt under GST Notification 12/2017
-      hsnSacCode = 'SAC 999311';
-      serviceCategory = 'Clinical Outpatient Services (Exempt)';
+    if ((this.prisma as any).paymentOrder?.create) {
+      await (this.prisma as any).paymentOrder.create({
+        data: {
+          providerOrderId: razorpayOrderId,
+          idempotencyKey: dto.idempotencyKey || null,
+          provider: 'RAZORPAY',
+          mode,
+          status: 'CREATED',
+          context: dto.context,
+          entityId: dto.entityId || null,
+          patientId: patient.id,
+          facilityId: facility.id,
+          organizationId: (facility as any).organizationId || null,
+          currency: 'INR',
+          amountMinor: amountInPaise,
+          taxRateBps: taxConfig.rateBps,
+          taxAmountMinor: taxMinorCalc.taxMinor,
+          metadata: JSON.stringify({ notes: dto.notes || null }),
+          expiresAt: new Date(orderTimestamp + 30 * 60 * 1000),
+        },
+      });
     }
 
-    const taxableAmount = gstRate > 0 ? Math.round((authoritativeAmount / (1 + gstRate)) * 100) / 100 : authoritativeAmount;
-    const gstAmount = Math.round((authoritativeAmount - taxableAmount) * 100) / 100;
-    const cgst = Math.round((gstAmount / 2) * 100) / 100;
-    const sgst = Math.round((gstAmount / 2) * 100) / 100;
+    // Audit trail for order creation
+    await (this.prisma as any).auditEvent?.create?.({
+      data: {
+        userId: requestingUser?.id || patient.userId || null,
+        role: this.getRoleCode(requestingUser) || 'PATIENT',
+        facilityId: facility.id,
+        action: 'PAYMENT_ORDER_CREATED',
+        resource: razorpayOrderId,
+        details: JSON.stringify(pendingPayload),
+      },
+    }).catch(() => null);
 
-    this.logger.log(`💳 [PAYMENT ORDER CREATED] ${isDemo ? '[DEMO MODE]' : ''} Order ${razorpayOrderId} for ₹${authoritativeAmount} (${dto.context})`);
+    const gstRate = taxConfig.rateBps / 10000;
+    const hsnSacCode = taxConfig.hsnSacCode;
+    const serviceCategory = taxConfig.serviceCategory;
+    const taxableAmount = taxMinorCalc.taxableMinor / 100;
+    const gstAmount = taxMinorCalc.taxMinor / 100;
+    const cgst = taxMinorCalc.cgstMinor / 100;
+    const sgst = taxMinorCalc.sgstMinor / 100;
+
+    this.logger.log(`💳 [PAYMENT ORDER CREATED] [${mode}] Order ${razorpayOrderId} for ₹${authoritativeAmount} (${dto.context})`);
 
     return {
       orderId: razorpayOrderId,
@@ -345,9 +522,61 @@ export class PaymentService {
       }
     }
 
-    // Validate against server-side pending order if present
-    const pendingOrder = dto.razorpayOrderId ? this.pendingOrders.get(dto.razorpayOrderId) : undefined;
-    if (isProduction && !pendingOrder) {
+    // Validate against durable server-side PaymentOrder (or legacy AuditEvent if table absent in unit mock)
+    let pendingOrder: any = undefined;
+    if (dto.razorpayOrderId && (this.prisma as any).paymentOrder?.findUnique) {
+      const dbOrder = await (this.prisma as any).paymentOrder
+        .findUnique({ where: { providerOrderId: dto.razorpayOrderId } })
+        .catch(() => null);
+      if (dbOrder) {
+        if (dbOrder.status === 'CAPTURED' && dbOrder.invoiceId) {
+          const settledInv = await this.prisma.billingInvoice.findUnique({
+            where: { id: dbOrder.invoiceId },
+            include: { payments: true },
+          });
+          if (settledInv) {
+            return {
+              success: true,
+              isDemo,
+              demoNotice: isDemo ? 'DEMO — NO REAL MONEY TRANSACTION' : undefined,
+              invoiceNumber: settledInv.invoiceNumber,
+              invoiceId: settledInv.id,
+              transactionId: settledInv.payments?.[0]?.id || dbOrder.providerPaymentId,
+              transactionReference: dbOrder.providerPaymentId || dto.razorpayPaymentId,
+              razorpayPaymentId: dbOrder.providerPaymentId || dto.razorpayPaymentId,
+              razorpayOrderId: dto.razorpayOrderId,
+              amount: dbOrder.amountMinor / 100,
+              status: 'PAID',
+              message: 'Payment already processed and reconciled (Idempotent replay).',
+              paymentDate: dbOrder.capturedAt?.toISOString() || new Date().toISOString(),
+            };
+          }
+        }
+        pendingOrder = {
+          amount: dbOrder.amountMinor / 100,
+          patientId: dbOrder.patientId,
+          facilityId: dbOrder.facilityId,
+          context: dbOrder.context,
+          entityId: dbOrder.entityId,
+          isDemo: dbOrder.mode === 'DEMO',
+          taxRateBps: dbOrder.taxRateBps || 0,
+        };
+      }
+    }
+    if (!pendingOrder && dto.razorpayOrderId && (this.prisma as any).auditEvent?.findFirst) {
+      const persistedOrder = await (this.prisma as any).auditEvent
+        .findFirst({
+          where: { action: 'PAYMENT_ORDER_CREATED', resource: dto.razorpayOrderId },
+          orderBy: { createdAt: 'desc' },
+        })
+        .catch(() => null);
+      if (persistedOrder?.details) {
+        try {
+          pendingOrder = JSON.parse(persistedOrder.details);
+        } catch { }
+      }
+    }
+    if ((isProduction || !isDemo) && !pendingOrder) {
       throw new BadRequestException('Invalid or expired payment order.');
     }
 
@@ -372,10 +601,11 @@ export class PaymentService {
       throw new BadRequestException('Patient record not found.');
     }
 
-    const facilityId = pendingOrder?.facilityId || dto.facilityId;
-    const facility =
-      (facilityId && (await this.prisma.facility.findUnique({ where: { id: facilityId } }))) ||
-      (await this.prisma.facility.findFirst());
+    const facilityId = pendingOrder?.facilityId || dto.facilityId || this.getUserFacilityId(requestingUser);
+    if (!facilityId) {
+      throw new BadRequestException('Hospital facilityId is required for payment verification.');
+    }
+    const facility = await this.prisma.facility.findUnique({ where: { id: facilityId } });
 
     if (!facility) {
       throw new BadRequestException('Hospital facility not found.');
@@ -389,8 +619,8 @@ export class PaymentService {
     const effectiveAmount = pendingOrder
       ? pendingOrder.amount
       : Number(dto.amount) > 0
-      ? Number(dto.amount)
-      : 1500;
+        ? Number(dto.amount)
+        : 1500;
 
     if (pendingOrder && dto.amount !== undefined && Math.abs(Number(dto.amount) - pendingOrder.amount) > 0.01) {
       throw new BadRequestException('Payment amount mismatch against server order.');
@@ -456,8 +686,8 @@ export class PaymentService {
       dto.paymentMethod === 'CARD'
         ? PaymentMethod.CARD
         : dto.paymentMethod === 'NET_BANKING'
-        ? PaymentMethod.NET_BANKING
-        : PaymentMethod.UPI;
+          ? PaymentMethod.NET_BANKING
+          : PaymentMethod.UPI;
 
     const resolvedEntityId = pendingOrder?.entityId || dto.entityId;
     const isConsultationContext = dto.context === 'APPOINTMENT' || dto.context === 'CONSULTATION';
@@ -584,6 +814,30 @@ export class PaymentService {
         },
       });
 
+      // Atomic conditional state transition on durable PaymentOrder to prevent concurrent double settlement
+      if (dto.razorpayOrderId && (tx as any).paymentOrder?.updateMany) {
+        const orderGuard = await (tx as any).paymentOrder.updateMany({
+          where: {
+            providerOrderId: dto.razorpayOrderId,
+            status: { in: ['CREATED', 'AUTHORIZED'] },
+          },
+          data: {
+            status: 'CAPTURED',
+            providerPaymentId: effectiveTxnReference,
+            invoiceId: createdInvoice.id,
+            capturedAt: new Date(),
+          },
+        });
+        if (orderGuard.count === 0) {
+          const existingCaptured = await (tx as any).paymentOrder
+            .findUnique({ where: { providerOrderId: dto.razorpayOrderId } })
+            .catch(() => null);
+          if (existingCaptured?.status === 'CAPTURED') {
+            throw new BadRequestException('Concurrent settlement rejected: Order already captured.');
+          }
+        }
+      }
+
       return {
         invoice: createdInvoice,
         transaction: createdTransaction,
@@ -591,10 +845,6 @@ export class PaymentService {
         telemedSession: linkedTelemedSession,
       };
     });
-
-    if (pendingOrder && dto.razorpayOrderId) {
-      this.pendingOrders.delete(dto.razorpayOrderId);
-    }
 
     // Idempotent Doctor & Patient Payment Notifications + Real-Time Event Sync
     if (appointment && this.notificationService) {
@@ -801,16 +1051,41 @@ export class PaymentService {
     }
 
     const refundReference = `rfnd_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const isPartial = refundAmount < invoice.amountPaid;
+    const newPaymentStatus = isPartial ? PaymentStatus.PARTIAL : PaymentStatus.REFUNDED;
+    const newInvoiceStatus = isPartial ? InvoiceStatus.PARTIALLY_PAID : InvoiceStatus.CANCELLED;
 
     await this.prisma.billingInvoice.update({
       where: { id: invoice.id },
       data: {
-        paymentStatus: PaymentStatus.REFUNDED,
-        invoiceStatus: InvoiceStatus.CANCELLED,
+        paymentStatus: newPaymentStatus,
+        invoiceStatus: newInvoiceStatus,
         balanceDue: 0,
-        notes: `${invoice.notes || ''} | REFUNDED: ₹${refundAmount} (${dto.reason || 'Requested by hospital'}) Ref: ${refundReference}`,
+        notes: `${invoice.notes || ''} | ${isPartial ? 'CREDIT NOTE' : 'REFUNDED'}: ₹${refundAmount} (${dto.reason || 'Requested by hospital'}) Ref: ${refundReference}`,
       },
     });
+
+    if ((this.prisma as any).paymentOrder?.updateMany) {
+      await (this.prisma as any).paymentOrder
+        .updateMany({
+          where: { invoiceId: invoice.id },
+          data: { status: isPartial ? 'PARTIALLY_REFUNDED' : 'REFUNDED' },
+        })
+        .catch(() => null);
+    }
+
+    await (this.prisma as any).auditEvent
+      ?.create?.({
+        data: {
+          userId: requestingUser?.id || null,
+          role: this.getRoleCode(requestingUser) || 'STAFF',
+          facilityId: invoice.facilityId,
+          action: 'CREDIT_NOTE_ISSUED',
+          resource: invoice.invoiceNumber,
+          details: JSON.stringify({ refundReference, refundAmount, reason: dto.reason || 'Hospital refund settlement' }),
+        },
+      })
+      .catch(() => null);
 
     this.logger.log(`💸 [REFUND PROCESSED] Refunded ₹${refundAmount} for Invoice ${dto.invoiceNumber} (Refund ID: ${refundReference})`);
 
@@ -819,7 +1094,7 @@ export class PaymentService {
       invoiceNumber: invoice.invoiceNumber,
       refundId: refundReference,
       amountRefunded: refundAmount,
-      status: 'REFUNDED',
+      status: isPartial ? 'PARTIALLY_REFUNDED' : 'REFUNDED',
       reason: dto.reason || 'Hospital refund settlement',
       timestamp: new Date().toISOString(),
     };
@@ -877,6 +1152,178 @@ export class PaymentService {
       paymentStatus: invoice.paymentStatus,
       paymentMethod: invoice.payments[0]?.paymentMethod || 'ONLINE_RAZORPAY',
       transactionReference: invoice.payments[0]?.transactionReference || 'RZP-PAID',
+    };
+  }
+
+  /**
+   * 6. Signed Razorpay Clinical Payment Webhook Handler (Idempotent & Durable)
+   */
+  async handleRazorpayWebhook(payload: any, razorpaySignature?: string, rawBody?: Buffer | string) {
+    const webhookSecret =
+      process.env.NODE_ENV === 'production'
+        ? process.env.RAZORPAY_WEBHOOK_SECRET
+        : process.env.RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET;
+    if (!webhookSecret) {
+      throw new BadRequestException('Razorpay webhook secret is not configured.');
+    }
+    if (!razorpaySignature || typeof razorpaySignature !== 'string') {
+      throw new ForbiddenException('Missing X-Razorpay-Signature header.');
+    }
+
+    const bodyString = rawBody ? rawBody.toString('utf8') : JSON.stringify(payload ?? {});
+    const expectedSig = crypto.createHmac('sha256', webhookSecret).update(bodyString).digest('hex');
+
+    let sigValid = false;
+    try {
+      const a = Buffer.from(expectedSig, 'hex');
+      const b = Buffer.from(razorpaySignature, 'hex');
+      sigValid = a.length === b.length && crypto.timingSafeEqual(a, b);
+    } catch {
+      sigValid = false;
+    }
+    if (!sigValid) {
+      throw new ForbiddenException('Invalid Razorpay webhook signature.');
+    }
+
+    const paymentEntity = payload?.payload?.payment?.entity;
+    const eventId = paymentEntity?.id
+      ? `pay_wh:${payload.event || 'payment'}:${paymentEntity.id}`
+      : `pay_wh:${payload?.event || 'unknown'}:${crypto.createHash('sha256').update(bodyString).digest('hex').slice(0, 16)}`;
+
+    const payloadHash = crypto.createHash('sha256').update(bodyString).digest('hex');
+
+    if ((this.prisma as any).paymentWebhookEvent?.findUnique) {
+      const existingWebhook = await (this.prisma as any).paymentWebhookEvent
+        .findUnique({ where: { eventId } })
+        .catch(() => null);
+      if (existingWebhook) {
+        return { received: true, gateway: 'RAZORPAY', status: 'ALREADY_PROCESSED' };
+      }
+      await (this.prisma as any).paymentWebhookEvent
+        .create({
+          data: {
+            provider: 'RAZORPAY',
+            eventId,
+            eventType: payload?.event || 'unknown',
+            signatureValid: true,
+            payloadHash,
+            status: 'PROCESSED',
+          },
+        })
+        .catch(() => null);
+    } else if ((this.prisma as any).auditEvent?.findFirst) {
+      const alreadyProcessed = await (this.prisma as any).auditEvent
+        .findFirst({
+          where: { action: 'PAYMENT_WEBHOOK_PROCESSED', resource: eventId },
+        })
+        .catch(() => null);
+      if (alreadyProcessed) {
+        return { received: true, gateway: 'RAZORPAY', status: 'ALREADY_PROCESSED' };
+      }
+      await (this.prisma as any).auditEvent
+        .create({
+          data: {
+            role: 'SYSTEM_WEBHOOK',
+            action: 'PAYMENT_WEBHOOK_PROCESSED',
+            resource: eventId,
+            details: JSON.stringify({ event: payload?.event, orderId: paymentEntity?.order_id }),
+          },
+        })
+        .catch(() => null);
+    }
+
+    if (payload?.event === 'payment.captured' && paymentEntity?.order_id && paymentEntity?.id) {
+      let cached: any = null;
+      if ((this.prisma as any).paymentOrder?.findUnique) {
+        const dbOrder = await (this.prisma as any).paymentOrder
+          .findUnique({ where: { providerOrderId: paymentEntity.order_id } })
+          .catch(() => null);
+        if (dbOrder) {
+          cached = {
+            patientId: dbOrder.patientId,
+            facilityId: dbOrder.facilityId,
+            context: dbOrder.context,
+            amount: dbOrder.amountMinor / 100,
+            entityId: dbOrder.entityId,
+          };
+        }
+      }
+      if (!cached) {
+        const persistedOrder = await (this.prisma as any).auditEvent
+          ?.findFirst?.({
+            where: { action: 'PAYMENT_ORDER_CREATED', resource: paymentEntity.order_id },
+            orderBy: { createdAt: 'desc' },
+          })
+          .catch(() => null);
+        cached = persistedOrder?.details ? JSON.parse(persistedOrder.details) : null;
+      }
+
+      if (cached) {
+        const expectedBody = `${paymentEntity.order_id}|${paymentEntity.id}`;
+        const internalSig = crypto.createHmac('sha256', this.getRazorpayKeySecret()).update(expectedBody).digest('hex');
+        await this.verifyPayment({
+          razorpayOrderId: paymentEntity.order_id,
+          razorpayPaymentId: paymentEntity.id,
+          razorpaySignature: internalSig,
+          patientId: cached.patientId,
+          facilityId: cached.facilityId,
+          context: cached.context,
+          amount: cached.amount,
+          entityId: cached.entityId,
+        });
+      }
+    }
+
+    return {
+      received: true,
+      gateway: 'RAZORPAY',
+      event: payload?.event || 'unknown',
+      status: 'PROCESSED_SUCCESSFULLY',
+    };
+  }
+
+  /**
+   * 7. Financial Reconciliation Report (Orders vs Invoices vs Transactions)
+   */
+  async getReconciliationReport(facilityId: string | undefined, requestingUser?: any) {
+    const resolvedFacilityId = facilityId || this.getUserFacilityId(requestingUser);
+    if (!resolvedFacilityId && !this.isSuperAdmin(requestingUser)) {
+      throw new ForbiddenException('Facility context is required for financial reconciliation.');
+    }
+
+    const orderWhere: any = resolvedFacilityId ? { facilityId: resolvedFacilityId } : {};
+    const invWhere: any = resolvedFacilityId ? { facilityId: resolvedFacilityId } : {};
+
+    const orders: any[] = (this.prisma as any).paymentOrder?.findMany
+      ? await (this.prisma as any).paymentOrder.findMany({ where: orderWhere, orderBy: { createdAt: 'desc' }, take: 200 })
+      : [];
+    const invoices = await this.prisma.billingInvoice.findMany({
+      where: invWhere,
+      include: { payments: true },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+
+    const capturedOrders = orders.filter((o) => o.status === 'CAPTURED');
+    const capturedMinor = capturedOrders.reduce((sum, o) => sum + Number(o.amountMinor || 0), 0);
+    const settledPaise = Math.round(
+      invoices
+        .filter((i) => i.paymentStatus === PaymentStatus.PAID)
+        .reduce((sum, i) => sum + Number(i.amountPaid || 0) * 100, 0),
+    );
+
+    const unmatchedOrders = capturedOrders.filter((o) => !o.invoiceId).map((o) => o.providerOrderId);
+
+    return {
+      facilityId: resolvedFacilityId || 'ALL',
+      totalOrders: orders.length,
+      capturedOrders: capturedOrders.length,
+      totalCapturedAmount: capturedMinor / 100,
+      totalSettledInvoiceAmount: settledPaise / 100,
+      varianceAmount: (capturedMinor - settledPaise) / 100,
+      unmatchedOrderIds: unmatchedOrders,
+      reconciled: unmatchedOrders.length === 0 && capturedMinor === settledPaise,
+      generatedAt: new Date().toISOString(),
     };
   }
 }

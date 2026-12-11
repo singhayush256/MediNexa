@@ -48,6 +48,50 @@ export class TelemedicineService {
     return {
       iceServers,
       turnConfigured: Boolean(turnUrl),
+      videoAvailabilityStatus: turnUrl
+        ? 'AVAILABLE'
+        : process.env.NODE_ENV === 'production'
+        ? 'DEGRADED_STUN_ONLY'
+        : 'TEST_STUN_ONLY',
+      fallbackOptions: ['AUDIO_ONLY', 'PHONE_CALLBACK', 'IN_PERSON_OPD'],
+    };
+  }
+
+  async authorizeSessionRecording(
+    sessionId: string,
+    consent: { patientConsent: boolean; doctorConsent: boolean },
+    user: any,
+  ) {
+    const session = await this.prisma.telemedicineSession.findUnique({ where: { id: sessionId } });
+    if (!session) {
+      throw new NotFoundException(`Telemedicine session '${sessionId}' not found.`);
+    }
+    this.checkSessionParticipantOrAdmin(session, user);
+
+    if (!consent.patientConsent || !consent.doctorConsent) {
+      throw new ForbiddenException(
+        'Recording is prohibited without explicit consent from both the patient and the attending doctor.',
+      );
+    }
+
+    await (this.prisma as any).auditEvent
+      ?.create?.({
+        data: {
+          userId: user.id || user.userId || null,
+          role: user.roleCode || user.role?.code || 'PARTICIPANT',
+          facilityId: session.facilityId,
+          action: 'TELEMEDICINE_RECORDING_CONSENT_VERIFIED',
+          resource: sessionId,
+          details: JSON.stringify({ patientConsent: true, doctorConsent: true }),
+        },
+      })
+      .catch(() => null);
+
+    return {
+      sessionId,
+      recordingAuthorized: true,
+      patientConsent: true,
+      doctorConsent: true,
     };
   }
 
@@ -432,45 +476,53 @@ export class TelemedicineService {
   async saveSoapNotes(sessionId: string, body: { notes: string; patientId?: string }, user: any) {
     const session = await this.prisma.telemedicineSession.findUnique({
       where: { id: sessionId },
-      include: { appointment: true },
+      include: { appointment: true, doctor: true, patient: true },
     });
-    const patientId = body.patientId || session?.patientId || session?.appointment?.patientId;
+    if (!session) {
+      throw new NotFoundException(`Telemedicine Session with ID '${sessionId}' not found.`);
+    }
+    this.checkSessionParticipantOrAdmin(session, user);
 
-    let clinicalNote = null;
-    if (patientId) {
-      let encounter = await this.prisma.clinicalEncounter.findFirst({
-        where: { patientId },
-        orderBy: { createdAt: 'desc' },
-      });
-      if (!encounter) {
-        const defaultDoctor = await this.prisma.doctorProfile.findFirst();
-        const defaultDept = await this.prisma.department.findFirst();
-        const defaultFacility = await this.prisma.facility.findFirst();
-        encounter = await this.prisma.clinicalEncounter.create({
-          data: {
-            encounterNumber: `ENC-TELE-${Date.now().toString().slice(-6)}`,
-            patientId,
-            doctorId: session?.doctorId || defaultDoctor?.id || '',
-            departmentId: defaultDept?.id || '',
-            facilityId: user.facilityId || session?.facilityId || defaultFacility?.id || '',
-            encounterType: 'OUTPATIENT',
-            status: 'COMPLETED',
-          },
-        });
+    const patientId = body.patientId || session.patientId || session.appointment?.patientId;
+    if (!patientId) {
+      throw new BadRequestException('Patient ID is required to save clinical SOAP notes.');
+    }
+
+    let encounter = await this.prisma.clinicalEncounter.findFirst({
+      where: { patientId },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!encounter) {
+      const doctorId = user.doctorProfile?.id || session.doctorId;
+      const facilityId = user.facilityId || session.facilityId;
+      const departmentId = session.doctor?.departmentId || session.appointment?.departmentId;
+      if (!doctorId || !facilityId || !departmentId) {
+        throw new BadRequestException('Doctor, facility, and department context are required to create a clinical encounter.');
       }
-
-      clinicalNote = await this.prisma.clinicalNote.create({
+      encounter = await this.prisma.clinicalEncounter.create({
         data: {
-          encounterId: encounter.id,
-          authorId: user.id,
-          noteType: NoteType.PROGRESS_NOTE,
-          content: body.notes,
-          status: NoteStatus.SIGNED,
-          signedAt: new Date(),
-          signedBy: user.id,
+          encounterNumber: `ENC-TELE-${Date.now().toString().slice(-6)}`,
+          patientId,
+          doctorId,
+          departmentId,
+          facilityId,
+          encounterType: 'OUTPATIENT',
+          status: 'COMPLETED',
         },
       });
     }
+
+    const clinicalNote = await this.prisma.clinicalNote.create({
+      data: {
+        encounterId: encounter.id,
+        authorId: user.id,
+        noteType: NoteType.PROGRESS_NOTE,
+        content: body.notes,
+        status: NoteStatus.SIGNED,
+        signedAt: new Date(),
+        signedBy: user.id,
+      },
+    });
 
     this.logger.log(`[TELEMEDICINE] Saved clinical SOAP note for session #${sessionId}`);
 
@@ -488,31 +540,40 @@ export class TelemedicineService {
   ) {
     const session = await this.prisma.telemedicineSession.findUnique({
       where: { id: sessionId },
-      include: { appointment: true },
+      include: { appointment: true, doctor: true, patient: true },
     });
-    const patientId = body.patientId || session?.patientId || session?.appointment?.patientId;
+    if (!session) {
+      throw new NotFoundException(`Telemedicine Session with ID '${sessionId}' not found.`);
+    }
+    this.checkSessionParticipantOrAdmin(session, user);
 
+    const patientId = body.patientId || session.patientId || session.appointment?.patientId;
     if (!patientId) {
       throw new BadRequestException('Patient ID is required to issue a prescription');
+    }
+
+    const doctorId = user.doctorProfile?.id || session.doctorId;
+    const facilityId = user.facilityId || session.facilityId;
+    const departmentId = session.doctor?.departmentId || session.appointment?.departmentId;
+    if (!doctorId || !facilityId) {
+      throw new BadRequestException('Doctor and facility context are required to issue a prescription.');
     }
 
     let encounter = await this.prisma.clinicalEncounter.findFirst({
       where: { patientId },
       orderBy: { createdAt: 'desc' },
     });
-    const defaultDoctor = await this.prisma.doctorProfile.findFirst();
-    const defaultFacility = await this.prisma.facility.findFirst();
-    const defaultDept = await this.prisma.department.findFirst();
-    const doctorId = user.doctorProfile?.id || session?.doctorId || defaultDoctor?.id || '';
-    const facilityId = user.facilityId || session?.facilityId || defaultFacility?.id || '';
 
     if (!encounter) {
+      if (!departmentId) {
+        throw new BadRequestException('Department context is required to create an encounter.');
+      }
       encounter = await this.prisma.clinicalEncounter.create({
         data: {
           encounterNumber: `ENC-TELE-${Date.now().toString().slice(-6)}`,
           patientId,
           doctorId,
-          departmentId: defaultDept?.id || '',
+          departmentId,
           facilityId,
           encounterType: 'OUTPATIENT',
           status: 'COMPLETED',

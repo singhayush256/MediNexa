@@ -127,9 +127,6 @@ export class ReferralService {
         });
         if (facilityDoc) {
           doctorId = facilityDoc.id;
-        } else {
-          const anyDoc = await this.prisma.doctorProfile.findFirst();
-          if (anyDoc) doctorId = anyDoc.id;
         }
       }
     }
@@ -254,8 +251,7 @@ export class ReferralService {
           if (doc) {
             receivingDoctorId = doc.id;
           } else {
-            const destDoc = await tx.doctorProfile.findFirst({ where: { facilityId: ref.destinationFacilityId } })
-              || await tx.doctorProfile.findFirst();
+            const destDoc = await tx.doctorProfile.findFirst({ where: { facilityId: ref.destinationFacilityId } });
             if (destDoc) receivingDoctorId = destDoc.id;
           }
         }

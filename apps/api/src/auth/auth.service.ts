@@ -670,8 +670,8 @@ export class AuthService {
           }
         }
 
-        // Fallback: check known demo Staff IDs / UHIDs (Non-production development or explicit DEMO_MODE only)
-        const isDemoAllowed = process.env.DEMO_MODE === 'true' || (process.env.NODE_ENV !== 'production' && process.env.DEMO_MODE !== 'false');
+        // Fallback: check known demo Staff IDs / UHIDs (Strictly non-production development only)
+        const isDemoAllowed = process.env.NODE_ENV !== 'production' && process.env.DEMO_MODE === 'true';
         if (!user && isDemoAllowed) {
           const DEMO_STAFF_MAP: Record<string, string> = {
             'DR.RAJESH-0263': 'dr.rajesh.singh@medinexa.com',
@@ -817,6 +817,16 @@ export class AuthService {
 
     const elapsedMs = Date.now() - startTime;
     this.logger.log(`[AUTH LOGIN] Successfully authenticated ${cleanEmail} in ${elapsedMs}ms`);
+
+    // Enforce MFA for privileged administrative accounts in production or when ENFORCE_PRIVILEGED_MFA=true
+    const userRoleCode = (user.role?.code || '').toUpperCase();
+    const isPrivilegedRole = ['MEDINEXA_ADMIN', 'SUPER_ADMIN', 'HOSPITAL_ADMIN', 'ADMIN'].includes(userRoleCode);
+    const enforcePrivilegedMfa = process.env.NODE_ENV === 'production' || process.env.ENFORCE_PRIVILEGED_MFA === 'true';
+    if (enforcePrivilegedMfa && isPrivilegedRole && (!user.twoFactorEnabled || !user.totpSecret)) {
+      throw new ForbiddenException(
+        'Multi-Factor Authentication (TOTP) enrollment is mandatory for privileged accounts before signing in.',
+      );
+    }
 
     // If 2FA is enabled for this user, issue a 2FA challenge
     if (user.twoFactorEnabled && user.totpSecret) {
@@ -1033,11 +1043,35 @@ export class AuthService {
   // Admin 2FA Governance Methods
   // =========================================================================
 
+  private assertAdminTargetScope(targetUser: any, requestingUser?: any) {
+    if (!requestingUser) return;
+    const reqRole = (requestingUser.roleCode || requestingUser.role?.code || requestingUser.role || '').toUpperCase();
+    const isSuper = reqRole === 'MEDINEXA_ADMIN' || reqRole === 'SUPER_ADMIN';
+    if (isSuper) return;
+
+    const targetRole = (targetUser?.role?.code || '').toUpperCase();
+    if (targetRole === 'MEDINEXA_ADMIN' || targetRole === 'SUPER_ADMIN') {
+      throw new ForbiddenException('Hospital administrators cannot modify platform administrator accounts.');
+    }
+    const reqFac = requestingUser.facilityId || requestingUser.facility?.id;
+    if (!reqFac || targetUser.facilityId !== reqFac) {
+      throw new ForbiddenException('Cross-facility user governance is denied.');
+    }
+  }
+
   /**
    * Admin: List users with 2FA status, last verified timestamp, and lock status
    */
-  async adminGetUsers2fa(search?: string, roleFilter?: string): Promise<Admin2faUserDto[]> {
+  async adminGetUsers2fa(search?: string, roleFilter?: string, requestingUser?: any): Promise<Admin2faUserDto[]> {
     const where: any = {};
+    if (requestingUser) {
+      const reqRole = (requestingUser.roleCode || requestingUser.role?.code || requestingUser.role || '').toUpperCase();
+      if (reqRole !== 'MEDINEXA_ADMIN' && reqRole !== 'SUPER_ADMIN') {
+        const reqFac = requestingUser.facilityId || requestingUser.facility?.id;
+        if (!reqFac) throw new ForbiddenException('Facility assignment required.');
+        where.facilityId = reqFac;
+      }
+    }
     if (search && search.trim()) {
       const q = search.trim().toLowerCase();
       where.OR = [
@@ -1076,9 +1110,10 @@ export class AuthService {
   /**
    * Admin: Reset a user's authenticator (clears secret, backup codes, lock state)
    */
-  async adminResetUserTotp(userId: string): Promise<{ message: string }> {
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+  async adminResetUserTotp(userId: string, requestingUser?: any): Promise<{ message: string }> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, include: { role: true } });
     if (!user) throw new NotFoundException('User not found');
+    this.assertAdminTargetScope(user, requestingUser);
 
     await this.prisma.user.update({
       where: { id: userId },
@@ -1097,9 +1132,10 @@ export class AuthService {
   /**
    * Admin: Enable or disable 2FA for a user
    */
-  async adminToggleUser2fa(userId: string, enabled: boolean): Promise<{ message: string }> {
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+  async adminToggleUser2fa(userId: string, enabled: boolean, requestingUser?: any): Promise<{ message: string }> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, include: { role: true } });
     if (!user) throw new NotFoundException('User not found');
+    this.assertAdminTargetScope(user, requestingUser);
 
     if (enabled && !user.totpSecret) {
       throw new BadRequestException('User has not yet enrolled an authenticator. Please have user complete 2FA setup.');
@@ -1120,7 +1156,11 @@ export class AuthService {
   /**
    * Admin: Unlock a locked user account
    */
-  async adminUnlockUser(userId: string): Promise<{ message: string }> {
+  async adminUnlockUser(userId: string, requestingUser?: any): Promise<{ message: string }> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, include: { role: true } });
+    if (!user) throw new NotFoundException('User not found');
+    this.assertAdminTargetScope(user, requestingUser);
+
     await this.prisma.user.update({
       where: { id: userId },
       data: {

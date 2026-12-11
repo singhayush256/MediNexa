@@ -272,9 +272,12 @@ export class IcuService {
       if (doctorProfile) {
         doctorId = doctorProfile.id;
       } else {
-        const anyDoc = await this.prisma.doctorProfile.findFirst();
-        if (!anyDoc) throw new BadRequestException('No Doctor Profile found in facility to record round.');
-        doctorId = anyDoc.id;
+        const facilityId = user.facilityId || user.facility?.id;
+        const facilityDoc = facilityId
+          ? await this.prisma.doctorProfile.findFirst({ where: { facilityId } })
+          : null;
+        if (!facilityDoc) throw new BadRequestException('No Doctor Profile found in facility to record round.');
+        doctorId = facilityDoc.id;
       }
     }
 

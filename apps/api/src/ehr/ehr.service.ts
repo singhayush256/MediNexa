@@ -322,8 +322,8 @@ export class EhrService {
     if (!note) throw new NotFoundException('Clinical note not found');
 
     const userRole = this.getUserRole(requestingUser);
-    if (userRole === RoleCode.PATIENT) {
-      throw new ForbiddenException('Patients cannot sign clinical notes');
+    if (![RoleCode.DOCTOR, RoleCode.NURSE, RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN].includes(userRole as RoleCode)) {
+      throw new ForbiddenException('Only authorized clinicians (Doctor/Nurse) can sign clinical notes');
     }
 
     if (note.status === NoteStatus.SIGNED || note.status === NoteStatus.AMENDED) {
@@ -356,8 +356,8 @@ export class EhrService {
     }
 
     const userRole = this.getUserRole(requestingUser);
-    if (userRole === RoleCode.PATIENT) {
-      throw new ForbiddenException('Patients cannot amend clinical notes');
+    if (![RoleCode.DOCTOR, RoleCode.NURSE, RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN].includes(userRole as RoleCode)) {
+      throw new ForbiddenException('Only authorized clinicians (Doctor/Nurse) can amend clinical notes');
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -1309,45 +1309,44 @@ export class EhrService {
   // 8. ATOMIC CONSULTATION FINALIZATION ENGINE
   // =========================================================================
   async finalizeConsultation(data: any, requestingUser: any) {
-    let resolvedDoctorId = data.doctorId || requestingUser?.doctorProfile?.id;
+    const resolvedDoctorId = data.doctorId || requestingUser?.doctorProfile?.id;
     if (!resolvedDoctorId) {
-      const defaultDoc = await this.prisma.doctorProfile.findFirst().catch(() => null);
-      resolvedDoctorId = defaultDoc?.id;
+      throw new BadRequestException('Doctor profile (doctorId) is required to finalize a consultation.');
     }
 
-    let resolvedFacilityId = data.facilityId || requestingUser?.facilityId;
+    const resolvedFacilityId = data.facilityId || requestingUser?.facilityId;
     if (!resolvedFacilityId) {
-      const defaultFac = await this.prisma.facility.findFirst().catch(() => null);
-      resolvedFacilityId = defaultFac?.id || 'HOSPITAL_A';
+      throw new BadRequestException('Facility context (facilityId) is required to finalize a consultation.');
     }
 
     let resolvedDeptId = data.departmentId;
     if (!resolvedDeptId) {
-      const defaultDept = await this.prisma.department.findFirst({
-        where: { facilityId: resolvedFacilityId },
-      }).catch(() => null);
-      resolvedDeptId = defaultDept?.id;
+      const doctor = await this.prisma.doctorProfile.findUnique({
+        where: { id: resolvedDoctorId },
+        select: { departmentId: true, facilityId: true },
+      });
+      resolvedDeptId = doctor?.departmentId;
+    }
+    if (!resolvedDeptId) {
+      throw new BadRequestException('Department context (departmentId) is required to finalize a consultation.');
     }
 
-    let resolvedPatientId = data.patientId;
-    let patient = resolvedPatientId
-      ? await this.prisma.patientProfile.findUnique({
-          where: { id: resolvedPatientId },
-        }).catch(() => null)
-      : null;
-
-    if (!patient && resolvedPatientId) {
-      patient = await this.prisma.patientProfile.findFirst({
-        where: { address: { contains: resolvedPatientId } },
-      }).catch(() => null);
+    const rawPatientId = data.patientId;
+    if (!rawPatientId) {
+      throw new BadRequestException('Patient ID (patientId) is required to finalize a consultation.');
     }
 
+    const patient = await this.prisma.patientProfile.findUnique({
+      where: { id: rawPatientId },
+      include: { user: { select: { facilityId: true } } },
+    });
     if (!patient) {
-      const anyPatient = await this.prisma.patientProfile.findFirst().catch(() => null);
-      resolvedPatientId = anyPatient?.id || 'demo-p-01';
-    } else {
-      resolvedPatientId = patient.id;
+      throw new NotFoundException(`Patient #${rawPatientId} not found.`);
     }
+    if (patient.user?.facilityId && patient.user.facilityId !== resolvedFacilityId) {
+      throw new ForbiddenException('Cross-facility consultation finalization denied.');
+    }
+    const resolvedPatientId = patient.id;
 
     const encounterNumber = `ENC-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
@@ -1356,7 +1355,7 @@ export class EhrService {
       const encounter = await tx.clinicalEncounter.create({
         data: {
           patientId: resolvedPatientId,
-          doctorId: resolvedDoctorId || 'doc-default',
+          doctorId: resolvedDoctorId,
           facilityId: resolvedFacilityId,
           departmentId: resolvedDeptId || 'dept-default',
           encounterNumber,

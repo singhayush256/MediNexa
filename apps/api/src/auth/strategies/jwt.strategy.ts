@@ -5,6 +5,13 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
 import { JwtPayload } from '../interfaces/jwt-payload.interface';
 import { UserStatus } from '@medinexa/types';
+import { getJwtSecret } from '../../common/utils/jwt-secret.util';
+
+function extractJwtFromHeaderOrCookie(req: any): string | null {
+  const fromHeader = ExtractJwt.fromAuthHeaderAsBearerToken()(req);
+  if (fromHeader) return fromHeader;
+  return req?.cookies?.medinexa_access_token || null;
+}
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -12,17 +19,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     private readonly configService: ConfigService,
     private readonly prisma: PrismaService,
   ) {
-    const jwtSecret = configService.get<string>('JWT_SECRET');
-    const isProduction = configService.get<string>('NODE_ENV') === 'production';
-
-    if (isProduction && (!jwtSecret || jwtSecret === 'medinexa-dev-jwt-secret-key-change-in-production-day2')) {
-      throw new Error('FATAL SECURITY ERROR: JWT_SECRET environment variable must be explicitly configured in production mode.');
-    }
+    const secret = getJwtSecret(configService.get<string>('JWT_SECRET'));
 
     super({
-      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
+      jwtFromRequest: extractJwtFromHeaderOrCookie,
       ignoreExpiration: false,
-      secretOrKey: jwtSecret || 'medinexa-dev-jwt-secret-key-change-in-production-day2',
+      secretOrKey: secret,
     });
   }
 
@@ -42,7 +44,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException('User account no longer exists');
     }
 
-    if (user.status !== UserStatus.ACTIVE) {
+    if (user.status !== UserStatus.ACTIVE || user.isActive === false) {
       throw new UnauthorizedException('Account is suspended or disabled');
     }
 

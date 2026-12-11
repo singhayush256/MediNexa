@@ -158,12 +158,12 @@ export class EmergencyGuardianService {
       {
         alertId: alert.id,
         eventType: 'HOSPITAL_TRIAGE_NOTIFIED',
-        details: `Dispatched to ${nearestHospital} Trauma and Resuscitation Team`,
+        details: `Emergency alert logged for ${nearestHospital} triage review (live EMS integration required for automated dispatch).`,
       },
       {
         alertId: alert.id,
-        eventType: 'AMBULANCE_REQUEST_GENERATED',
-        details: `ACLS Ambulance requested for pickup at: ${resolvedAddress}`,
+        eventType: 'AMBULANCE_DISPATCH_UNAVAILABLE',
+        details: 'Automated live ambulance dispatch is not active; patient advised to call 108 / 112 or proceed to nearest ER.',
       },
     ];
 

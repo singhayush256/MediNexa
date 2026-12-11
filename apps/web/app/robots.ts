@@ -6,9 +6,15 @@ export default function robots(): MetadataRoute.Robots {
     rules: {
       userAgent: '*',
       allow: '/',
-      disallow: ['/dashboard/admin/', '/portal/admin/', '/api/'],
+      disallow: [
+        '/dashboard/',
+        '/portal/',
+        '/super-admin/',
+        '/auth/',
+        '/api/',
+        '/unauthorized',
+      ],
     },
     sitemap: `${OFFICIAL_PRODUCTION_FRONTEND_URL}/sitemap.xml`,
   };
 }
-

@@ -66,16 +66,50 @@ export class PatientPortalService {
       return profile.id;
     }
 
-    // Staff / Admin lookup
+    // Staff / Admin lookup with strict facility isolation
+    const roleCode = (user.roleCode || user.role?.code || user.role || '').toString().toUpperCase();
+    const isSuperAdmin = roleCode === RoleCode.MEDINEXA_ADMIN || roleCode === 'SUPER_ADMIN';
+
     if (requestedPatientId) {
       const explicitProfile = await this.prisma.patientProfile.findFirst({
         where: { OR: [{ id: requestedPatientId }, { userId: requestedPatientId }] },
+        include: { user: { select: { id: true, facilityId: true } } },
       });
       if (!explicitProfile) throw new NotFoundException(`Patient #${requestedPatientId} not found.`);
+
+      if (!isSuperAdmin) {
+        const userFacilityId = user.facilityId || user.doctorProfile?.facilityId || user.facility?.id;
+        if (!userFacilityId) {
+          throw new ForbiddenException('Staff account is not assigned to a healthcare facility.');
+        }
+
+        const directFacilityMatch = explicitProfile.user?.facilityId === userFacilityId;
+        let hasFacilityCareLink = directFacilityMatch;
+
+        if (!hasFacilityCareLink && (this.prisma as any).appointment?.findFirst) {
+          const linkedAppt = await (this.prisma as any).appointment.findFirst({
+            where: { patientId: explicitProfile.id, facilityId: userFacilityId },
+            select: { id: true },
+          });
+          hasFacilityCareLink = Boolean(linkedAppt);
+        }
+        if (!hasFacilityCareLink && (this.prisma as any).admission?.findFirst) {
+          const linkedAdm = await (this.prisma as any).admission.findFirst({
+            where: { patientId: explicitProfile.id, facilityId: userFacilityId },
+            select: { id: true },
+          });
+          hasFacilityCareLink = Boolean(linkedAdm);
+        }
+
+        if (!hasFacilityCareLink) {
+          throw new ForbiddenException('Cross-facility patient access denied.');
+        }
+      }
+
       return explicitProfile.id;
     }
 
-    if (process.env.NODE_ENV === 'production' && process.env.DEMO_MODE !== 'true') {
+    if (process.env.NODE_ENV === 'production' || process.env.DEMO_MODE !== 'true') {
       throw new BadRequestException('Patient context (patientId) is required for staff access.');
     }
 

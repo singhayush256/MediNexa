@@ -51,8 +51,14 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
 
   public async ensureDatabaseSchema() {
+    // Runtime DDL self-healing is disabled in production; schema changes must be applied
+    // via reviewed, versioned Prisma migrations (`npx prisma migrate deploy`).
+    if (process.env.NODE_ENV === 'production') {
+      this.logger.log('Runtime DDL skipped in production (managed by Prisma migrations).');
+      return;
+    }
     try {
-      this.logger.log('Synchronizing database schema safely...');
+      this.logger.log('Verifying non-production database schema...');
       const statements = [
         'ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "medinexa_person_id" TEXT',
         'CREATE UNIQUE INDEX IF NOT EXISTS "users_medinexa_person_id_key" ON "users"("medinexa_person_id")',

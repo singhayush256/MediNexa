@@ -43,12 +43,8 @@ export class RolesGuard implements CanActivate {
 
     const normalizedUserRole = normalizeRoleCode(userRoleCode);
 
-    // SUPER_ADMIN and MEDINEXA_ADMIN hold global administrative privileges
-    if (normalizedUserRole === 'MEDINEXA_ADMIN') {
-      return true;
-    }
-
-    // Check authorization using role normalization and aliases
+    // Deny-by-default RBAC: even platform administrators must be explicitly authorized
+    // by the endpoint's @Roles(...) declaration (no blanket super-admin bypass).
     const hasRole = isRoleAuthorized(userRoleCode, requiredRoles);
 
     if (!hasRole) {

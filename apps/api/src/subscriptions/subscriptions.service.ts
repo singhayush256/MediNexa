@@ -158,6 +158,16 @@ export class SubscriptionsService {
     return { trial, subscription };
   }
 
+  private async resolveSaaSTaxRateBps(organizationId: string): Promise<number> {
+    if ((this.prisma as any).taxConfiguration?.findFirst) {
+      const cfg = await (this.prisma as any).taxConfiguration
+        .findFirst({ where: { organizationId, category: 'SAAS_SUBSCRIPTION', isActive: true } })
+        .catch(() => null);
+      if (cfg) return Number(cfg.rateBps) || 0;
+    }
+    return 1800; // Default 18% GST for B2B SaaS when no org tax override is configured
+  }
+
   // --- 3. ACTIVATE RECURRING SUBSCRIPTION ---
   async subscribe(dto: SubscribeDto, user: any) {
     this.checkAdminAccess(user);
@@ -174,10 +184,24 @@ export class SubscriptionsService {
     const periodDays = billingCycle === 'YEARLY' ? 365 : 30;
     const periodStart = new Date();
     const periodEnd = new Date(Date.now() + periodDays * 24 * 60 * 60 * 1000);
+    const gracePeriodEnd = new Date(periodEnd.getTime() + 7 * 24 * 60 * 60 * 1000);
 
-    const price = billingCycle === 'YEARLY' ? plan.yearlyPrice : plan.monthlyPrice;
-    const tax = Number((price * 0.18).toFixed(2)); // 18% GST / VAT
-    const total = Number((price + tax).toFixed(2));
+    const priceMinor = Math.round((billingCycle === 'YEARLY' ? plan.yearlyPrice : plan.monthlyPrice) * 100);
+    const taxRateBps = await this.resolveSaaSTaxRateBps(orgId);
+    const taxMinor = Math.round((priceMinor * taxRateBps) / 10000);
+    const totalMinor = priceMinor + taxMinor;
+    const price = priceMinor / 100;
+    const tax = taxMinor / 100;
+    const total = totalMinor / 100;
+
+    // In production, never mark a SaaS invoice PAID without an explicit verified payment reference
+    const hasVerifiedPaymentRef = Boolean(dto.transactionReference && !dto.transactionReference.startsWith('DEMO_'));
+    if (process.env.NODE_ENV === 'production' && !hasVerifiedPaymentRef) {
+      throw new BadRequestException('Verified payment transactionReference is required to activate a paid subscription in production.');
+    }
+    const isPaid = Boolean(dto.transactionReference);
+    const invoicePaymentStatus = isPaid ? 'PAID' : 'PENDING';
+    const subStatus = isPaid ? 'ACTIVE' : 'PAST_DUE';
 
     const existingSub = await this.prisma.organizationSubscription.findFirst({
       where: { organizationId: orgId },
@@ -188,11 +212,12 @@ export class SubscriptionsService {
           where: { id: existingSub.id },
           data: {
             planId: plan.id,
-            status: 'ACTIVE',
+            status: subStatus,
             billingCycle,
             autoRenew: true,
             currentPeriodStart: periodStart,
             currentPeriodEnd: periodEnd,
+            gracePeriodEnd,
             endDate: periodEnd,
           },
           include: { plan: true },
@@ -201,11 +226,12 @@ export class SubscriptionsService {
           data: {
             organizationId: orgId,
             planId: plan.id,
-            status: 'ACTIVE',
+            status: subStatus,
             billingCycle,
             autoRenew: true,
             currentPeriodStart: periodStart,
             currentPeriodEnd: periodEnd,
+            gracePeriodEnd,
             endDate: periodEnd,
           },
           include: { plan: true },
@@ -223,41 +249,42 @@ export class SubscriptionsService {
         subtotal: price,
         taxAmount: tax,
         totalAmount: total,
-        paymentStatus: 'PAID',
+        paymentStatus: invoicePaymentStatus,
         hostedInvoiceUrl: `https://billing.medinexa.com/invoices/${invoiceNumber}.pdf`,
       },
     });
 
-    // Record Payment Settlement Transaction
-    const txRef = dto.transactionReference || `TXN-SAAS-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
-    const transaction = await this.prisma.saaSPaymentTransaction.create({
-      data: {
-        invoiceId: invoice.id,
-        organizationId: orgId,
-        amount: total,
-        paymentProvider: dto.paymentProvider || 'STRIPE',
-        transactionReference: txRef,
-        status: 'SUCCESS',
-      },
-    });
+    let transaction: any = null;
+    if (isPaid) {
+      transaction = await this.prisma.saaSPaymentTransaction.create({
+        data: {
+          invoiceId: invoice.id,
+          organizationId: orgId,
+          amount: total,
+          paymentProvider: dto.paymentProvider || 'RAZORPAY',
+          transactionReference: dto.transactionReference!,
+          status: 'SUCCESS',
+        },
+      });
+    }
 
     // Mark trial converted if applicable
-    await this.prisma.trialAccount.updateMany({
-      where: { organizationId: orgId },
-      data: { conversionStatus: 'CONVERTED' },
-    });
+    if (isPaid) {
+      await this.prisma.trialAccount.updateMany({
+        where: { organizationId: orgId },
+        data: { conversionStatus: 'CONVERTED' },
+      });
+    }
 
-    this.logger.log(`[SUBSCRIPTION ACTIVATED] Org #${orgId} subscribed to ${plan.planName} (${billingCycle}) - Invoice #${invoice.invoiceNumber}`);
+    this.logger.log(`[SUBSCRIPTION ${subStatus}] Org #${orgId} subscribed to ${plan.planName} (${billingCycle}) - Invoice #${invoice.invoiceNumber} (${invoicePaymentStatus})`);
     return { subscription, invoice, transaction };
   }
 
   // --- 4. CURRENT SUBSCRIPTION & ENTITLEMENTS ---
   async getCurrentSubscription(user: any) {
-    const orgId = user.organizationId || user.organization?.id;
+    const orgId = user?.organizationId || user?.organization?.id;
     if (!orgId) {
-      const firstOrg = await this.prisma.organization.findFirst();
-      if (!firstOrg) throw new NotFoundException('No active organization found.');
-      return this.getOrgSubscription(firstOrg.id);
+      throw new BadRequestException('Organization context is required to inspect subscription entitlements.');
     }
     return this.getOrgSubscription(orgId);
   }
@@ -300,13 +327,23 @@ export class SubscriptionsService {
     }
 
     const now = new Date();
-    const daysRemaining = Math.max(0, Math.ceil((new Date(sub.currentPeriodEnd).getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
+    const periodEndMs = new Date(sub.currentPeriodEnd).getTime();
+    const graceEndMs = (sub as any).gracePeriodEnd
+      ? new Date((sub as any).gracePeriodEnd).getTime()
+      : periodEndMs + 7 * 24 * 60 * 60 * 1000;
+    const daysRemaining = Math.max(0, Math.ceil((periodEndMs - now.getTime()) / (1000 * 60 * 60 * 24)));
+    const inGracePeriod = now.getTime() > periodEndMs && now.getTime() <= graceEndMs && sub.status !== 'CANCELLED';
+    const isExpired = now.getTime() > graceEndMs || sub.status === 'EXPIRED';
 
     return {
       ...sub,
       daysRemaining,
       isTrial: sub.status === 'TRIAL',
-      isActive: sub.status === 'ACTIVE' || (sub.status === 'TRIAL' && daysRemaining > 0),
+      inGracePeriod,
+      isExpired,
+      isActive: sub.status === 'ACTIVE' || (sub.status === 'TRIAL' && daysRemaining > 0) || inGracePeriod,
+      // Mandatory healthcare safety rule: expired subscriptions never block read access to existing patient medical records
+      patientEhrReadAccess: true,
     };
   }
 
@@ -328,9 +365,12 @@ export class SubscriptionsService {
     if (!currentSub) throw new NotFoundException('No existing subscription found to upgrade.');
 
     const billingCycle = dto.billingCycle || currentSub.billingCycle;
-    const price = billingCycle === 'YEARLY' ? plan.yearlyPrice : plan.monthlyPrice;
-    const tax = Number((price * 0.18).toFixed(2));
-    const total = Number((price + tax).toFixed(2));
+    const priceMinor = Math.round((billingCycle === 'YEARLY' ? plan.yearlyPrice : plan.monthlyPrice) * 100);
+    const taxRateBps = await this.resolveSaaSTaxRateBps(orgId);
+    const taxMinor = Math.round((priceMinor * taxRateBps) / 10000);
+    const price = priceMinor / 100;
+    const tax = taxMinor / 100;
+    const total = (priceMinor + taxMinor) / 100;
 
     const updated = await this.prisma.organizationSubscription.update({
       where: { id: currentSub.id },
@@ -354,7 +394,7 @@ export class SubscriptionsService {
         subtotal: price,
         taxAmount: tax,
         totalAmount: total,
-        paymentStatus: 'PAID',
+        paymentStatus: 'PENDING',
         hostedInvoiceUrl: `https://billing.medinexa.com/invoices/${invoiceNumber}.pdf`,
       },
     });
@@ -392,7 +432,7 @@ export class SubscriptionsService {
   }
 
   // --- 6. CANCEL SUBSCRIPTION ---
-  async cancelSubscription(user: any) {
+  async cancelSubscription(user: any, reason?: string) {
     this.checkAdminAccess(user);
     const orgId = user.organizationId || user.organization?.id;
     this.checkTenantIsolation(orgId, user);
@@ -407,12 +447,63 @@ export class SubscriptionsService {
       data: {
         status: 'CANCELLED',
         autoRenew: false,
+        cancelledAt: new Date(),
+        cancellationReason: reason || 'Cancelled by Organization Admin',
       },
       include: { plan: true },
     });
 
     this.logger.log(`[SUBSCRIPTION CANCELLED] Org #${orgId} cancelled recurring auto-renew.`);
-    return cancelled;
+    return { ...cancelled, patientEhrReadAccess: true };
+  }
+
+  // --- 6B. AUTHORIZED SUPER-ADMIN OVERRIDE WITH AUDIT LOG ---
+  async adminOverrideSubscription(
+    organizationId: string,
+    payload: { status?: 'ACTIVE' | 'PAST_DUE' | 'TRIAL' | 'EXPIRED'; extendDays?: number; reason: string },
+    user: any,
+  ) {
+    const role = user?.roleCode || user?.role?.code;
+    if (role !== RoleCode.MEDINEXA_ADMIN && role !== RoleCode.SUPER_ADMIN) {
+      throw new ForbiddenException('Only platform administrators may override organization subscriptions.');
+    }
+    if (!payload.reason || payload.reason.trim().length < 5) {
+      throw new BadRequestException('An explicit audit reason is required for subscription overrides.');
+    }
+    const currentSub = await this.prisma.organizationSubscription.findFirst({
+      where: { organizationId },
+    });
+    if (!currentSub) throw new NotFoundException(`Subscription for organization '${organizationId}' not found.`);
+
+    const newEnd = payload.extendDays
+      ? new Date(Math.max(Date.now(), new Date(currentSub.currentPeriodEnd).getTime()) + payload.extendDays * 86400000)
+      : currentSub.currentPeriodEnd;
+
+    const updated = await this.prisma.organizationSubscription.update({
+      where: { id: currentSub.id },
+      data: {
+        ...(payload.status ? { status: payload.status as any } : {}),
+        currentPeriodEnd: newEnd,
+        endDate: newEnd,
+        adminOverrideBy: user.id || user.userId || 'MEDINEXA_ADMIN',
+        adminOverrideReason: payload.reason.trim(),
+      },
+      include: { plan: true },
+    });
+
+    await (this.prisma as any).auditEvent
+      ?.create?.({
+        data: {
+          userId: user.id || user.userId || null,
+          role: role || 'MEDINEXA_ADMIN',
+          action: 'SAAS_SUBSCRIPTION_OVERRIDE',
+          resource: organizationId,
+          details: JSON.stringify({ previousStatus: currentSub.status, newStatus: updated.status, extendDays: payload.extendDays || 0, reason: payload.reason }),
+        },
+      })
+      .catch(() => null);
+
+    return { ...updated, patientEhrReadAccess: true };
   }
 
   // --- 7. USAGE METERING & LIMIT ENFORCEMENT ---
@@ -421,15 +512,19 @@ export class SubscriptionsService {
     const sub = await this.getCurrentSubscription(user);
     const plan = sub.plan;
 
-    const [userCount, bedCount, doctorCount, patientCount] = await Promise.all([
+    const [userCount, bedCount, doctorCount, patientCount, storageMetric] = await Promise.all([
       this.prisma.user.count({ where: orgId ? { organizationId: orgId } : {} }),
       this.prisma.bed.count({ where: orgId ? { facility: { organizationId: orgId } } : {} }),
       this.prisma.doctorProfile.count({ where: orgId ? { facility: { organizationId: orgId } } : {} }),
       this.prisma.patientProfile.count(),
+      (this.prisma as any).usageMetric?.findFirst?.({
+        where: { organizationId: orgId, metricType: 'STORAGE_GB' },
+        orderBy: { recordedAt: 'desc' },
+      }).catch(() => null),
     ]);
 
-    const storageUsageGb = 18.4;
-    const apiRequestsMonthly = 142050;
+    const storageUsageGb = Number(storageMetric?.metricValue || 0);
+    const apiRequestsMonthly = 0;
 
     const usage = {
       activeUsers: { current: userCount, limit: plan.maxUsers, percentage: Number(((userCount / plan.maxUsers) * 100).toFixed(1)) },
@@ -558,10 +653,24 @@ export class SubscriptionsService {
     }
 
     const eventId = payload?.id ? `stripe:${payload.id}` : null;
-    if (eventId && this.processedWebhookEvents.has(eventId)) {
-      return { received: true, gateway: 'STRIPE', status: 'ALREADY_PROCESSED' };
+    if (eventId) {
+      if (this.processedWebhookEvents.has(eventId)) {
+        return { received: true, gateway: 'STRIPE', status: 'ALREADY_PROCESSED' };
+      }
+      const existing = await (this.prisma as any).auditEvent
+        ?.findFirst?.({ where: { action: 'SUBSCRIPTION_WEBHOOK_PROCESSED', resource: eventId } })
+        .catch(() => null);
+      if (existing) {
+        this.processedWebhookEvents.add(eventId);
+        return { received: true, gateway: 'STRIPE', status: 'ALREADY_PROCESSED' };
+      }
+      this.processedWebhookEvents.add(eventId);
+      await (this.prisma as any).auditEvent
+        ?.create?.({
+          data: { role: 'SYSTEM_WEBHOOK', action: 'SUBSCRIPTION_WEBHOOK_PROCESSED', resource: eventId },
+        })
+        .catch(() => null);
     }
-    if (eventId) this.processedWebhookEvents.add(eventId);
 
     this.logger.log(`[STRIPE WEBHOOK VERIFIED] Event: ${payload?.type || 'unknown'}`);
     return {
@@ -595,10 +704,24 @@ export class SubscriptionsService {
     const eventId = payload?.payload?.payment?.entity?.id
       ? `rzp:${payload.event}:${payload.payload.payment.entity.id}`
       : null;
-    if (eventId && this.processedWebhookEvents.has(eventId)) {
-      return { received: true, gateway: 'RAZORPAY', status: 'ALREADY_PROCESSED' };
+    if (eventId) {
+      if (this.processedWebhookEvents.has(eventId)) {
+        return { received: true, gateway: 'RAZORPAY', status: 'ALREADY_PROCESSED' };
+      }
+      const existing = await (this.prisma as any).auditEvent
+        ?.findFirst?.({ where: { action: 'SUBSCRIPTION_WEBHOOK_PROCESSED', resource: eventId } })
+        .catch(() => null);
+      if (existing) {
+        this.processedWebhookEvents.add(eventId);
+        return { received: true, gateway: 'RAZORPAY', status: 'ALREADY_PROCESSED' };
+      }
+      this.processedWebhookEvents.add(eventId);
+      await (this.prisma as any).auditEvent
+        ?.create?.({
+          data: { role: 'SYSTEM_WEBHOOK', action: 'SUBSCRIPTION_WEBHOOK_PROCESSED', resource: eventId },
+        })
+        .catch(() => null);
     }
-    if (eventId) this.processedWebhookEvents.add(eventId);
 
     this.logger.log(`[RAZORPAY WEBHOOK VERIFIED] Event: ${payload?.event || 'unknown'}`);
     return {

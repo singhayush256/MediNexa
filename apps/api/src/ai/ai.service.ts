@@ -700,8 +700,13 @@ export class AiService {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 2000);
 
-      const url = `http://127.0.0.1:8000/forecast?facilityId=${targetFacilityId}&currentOccupancyRate=${currentOccupancyRate}&totalBeds=${totalBeds}&occupiedBeds=${occupiedBeds}&icuTotal=${icuTotal}&icuOccupied=${icuOccupied}&emergencyTotal=${emergencyTotal}&emergencyOccupied=${emergencyOccupied}`;
-      const res = await fetch(url, { signal: controller.signal });
+      const mlBaseUrl = (process.env.ML_SERVICE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
+      const mlApiKey = process.env.ML_SERVICE_API_KEY;
+      const url = `${mlBaseUrl}/forecast?facilityId=${targetFacilityId}&currentOccupancyRate=${currentOccupancyRate}&totalBeds=${totalBeds}&occupiedBeds=${occupiedBeds}&icuTotal=${icuTotal}&icuOccupied=${icuOccupied}&emergencyTotal=${emergencyTotal}&emergencyOccupied=${emergencyOccupied}`;
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: mlApiKey ? { 'X-Service-Key': mlApiKey } : undefined,
+      });
       clearTimeout(timeoutId);
 
       if (res.ok) {

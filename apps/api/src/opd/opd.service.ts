@@ -95,7 +95,7 @@ export class OpdService {
       },
     });
 
-    this.logger.log(`[OPD TOKEN CREATED] #${tokenNumber} for ${dto.patientName} (Doctor: Dr. ${doctor.user.lastName})`);
+    this.logger.log(`[OPD TOKEN CREATED] #${tokenNumber} assigned to Doctor #${doctor.id}`);
     return token;
   }
 

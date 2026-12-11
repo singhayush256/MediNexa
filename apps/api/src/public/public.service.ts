@@ -281,4 +281,54 @@ export class PublicService {
       };
     });
   }
+
+  async submitDemoEnquiry(dto: {
+    fullName: string;
+    workEmail: string;
+    organizationName: string;
+    facilityType?: string;
+    phone?: string;
+    message?: string;
+    consentAccepted: boolean;
+    website?: string;
+  }) {
+    // Honeypot anti-spam check
+    if (dto.website && dto.website.trim().length > 0) {
+      throw new BadRequestException('Enquiry rejected by spam protection.');
+    }
+    if (!dto.consentAccepted) {
+      throw new BadRequestException('Explicit contact consent is required before submitting an enquiry.');
+    }
+    const fullName = (dto.fullName || '').trim();
+    const workEmail = (dto.workEmail || '').trim().toLowerCase();
+    const organizationName = (dto.organizationName || '').trim();
+    if (fullName.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(workEmail) || organizationName.length < 2) {
+      throw new BadRequestException('Valid fullName, workEmail, and organizationName are required.');
+    }
+
+    const referenceId = `LEAD-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+    await (this.prisma as any).auditEvent
+      ?.create?.({
+        data: {
+          role: 'PUBLIC_VISITOR',
+          action: 'DEMO_ENQUIRY_SUBMITTED',
+          resource: referenceId,
+          details: JSON.stringify({
+            organizationName,
+            facilityType: dto.facilityType || 'HOSPITAL_OR_CLINIC',
+            consentAccepted: true,
+            submittedAt: new Date().toISOString(),
+          }),
+        },
+      })
+      .catch(() => null);
+
+    this.logger.log(`[DEMO ENQUIRY] Recorded lead reference ${referenceId} for ${organizationName}`);
+    return {
+      success: true,
+      referenceId,
+      message: 'Thank you. Your demo enquiry has been recorded for our onboarding team.',
+    };
+  }
 }

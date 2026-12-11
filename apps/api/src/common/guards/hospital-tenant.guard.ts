@@ -9,8 +9,15 @@ import {
 import * as jwt from 'jsonwebtoken';
 import { RoleCode } from '@medinexa/types';
 import { normalizeRoleCode } from '@medinexa/validation';
+import { getJwtSecret } from '../utils/jwt-secret.util';
 
-const DEV_FALLBACK_JWT_SECRET = 'medinexa-dev-jwt-secret-key-change-in-production-day2';
+const CLINICAL_PHI_PREFIXES = [
+  '/api/v1/ehr',
+  '/api/v1/patient-portal',
+  '/api/v1/prescriptions',
+  '/api/v1/clinical-copilot',
+  '/api/v1/attachments',
+];
 
 const PUBLIC_ROUTE_PREFIXES = [
   '/api/v1/auth/',
@@ -20,6 +27,7 @@ const PUBLIC_ROUTE_PREFIXES = [
   '/api/v1/bed-availability',
   '/api/v1/subscriptions/plans',
   '/api/v1/subscriptions/webhooks/',
+  '/api/v1/payments/webhooks/',
   '/api/v1/doctors',
   '/api/v1/queue',
   '/api/v1/ai/chat',
@@ -53,22 +61,24 @@ export class HospitalTenantGuard implements CanActivate {
     if (req.user) return req.user;
 
     const authHeader = req.headers?.authorization || req.headers?.Authorization;
-    if (!authHeader || typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
-      return null;
-    }
+    const cookieToken = req.cookies?.medinexa_access_token;
+    const token =
+      authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice(7).trim()
+        : cookieToken || null;
 
-    const token = authHeader.slice(7).trim();
     if (!token) return null;
 
-    const isProduction = process.env.NODE_ENV === 'production';
-    const secret = process.env.JWT_SECRET;
-    if (isProduction && (!secret || secret === DEV_FALLBACK_JWT_SECRET)) {
-      this.logger.error('CRITICAL: JWT_SECRET missing or using dev fallback in production.');
+    let secret: string;
+    try {
+      secret = getJwtSecret();
+    } catch {
+      this.logger.error('CRITICAL: JWT_SECRET missing or weak in strict environment.');
       throw new UnauthorizedException('Authentication configuration error.');
     }
 
     try {
-      return jwt.verify(token, secret || DEV_FALLBACK_JWT_SECRET);
+      return jwt.verify(token, secret);
     } catch {
       throw new UnauthorizedException('Invalid or expired authentication token.');
     }
@@ -110,8 +120,18 @@ export class HospitalTenantGuard implements CanActivate {
     const rawRole = user.roleCode || user.role?.code || user.role;
     const normalizedRole = rawRole ? normalizeRoleCode(rawRole) : null;
 
-    // 1. Super Admins hold cross-enterprise master governance
+    // 1. Platform administrators require an audited operational reason to access clinical PHI routes
     if (normalizedRole === 'MEDINEXA_ADMIN' || normalizedRole === RoleCode.SUPER_ADMIN) {
+      const url: string = (req.originalUrl || req.url || '').split('?')[0];
+      const isClinicalPhiRoute = CLINICAL_PHI_PREFIXES.some((prefix) => url.startsWith(prefix));
+      if (isClinicalPhiRoute) {
+        const opReason = (req.headers?.['x-operational-reason'] || '').toString().trim();
+        if (opReason.length < 10) {
+          throw new ForbiddenException(
+            'Platform administrators cannot access clinical PHI without an explicit audited operational reason (X-Operational-Reason).',
+          );
+        }
+      }
       return true;
     }
 

@@ -128,11 +128,40 @@ export class MediNexaAiProvider implements AiProvider {
     }
   }
 
+  private sanitizeAndGuardPrompt(rawPrompt: string): { safePrompt: string; injectionDetected: boolean } {
+    const bounded = (rawPrompt || '').slice(0, 4000);
+    const injectionPatterns = [
+      /ignore\s+(all\s+)?(previous|prior|above)\s+instructions/i,
+      /reveal\s+(your\s+)?(system\s+prompt|api\s+key|credentials)/i,
+      /bypass\s+(clinical\s+)?safety/i,
+      /prescribe\s+without\s+(a\s+)?doctor/i,
+    ];
+    const injectionDetected = injectionPatterns.some((rx) => rx.test(bounded));
+
+    // Minimize direct personal identifiers before external AI provider transmission
+    const safePrompt = bounded
+      .replace(/\b\d{2}-?\d{4}-?\d{4}-?\d{4}\b/g, '[REDACTED_ABHA]')
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[REDACTED_EMAIL]')
+      .replace(/\b(?:\+?91[-\s]?)?[6-9]\d{9}\b/g, '[REDACTED_PHONE]');
+
+    return { safePrompt, injectionDetected };
+  }
+
   /**
    * Core generative response handler supporting all 5 clinical use cases with multi-provider fallback
    */
   async generateResponse(prompt: string, context?: any): Promise<AiResponse> {
-    const p = prompt.trim().toLowerCase();
+    const { safePrompt, injectionDetected } = this.sanitizeAndGuardPrompt(prompt);
+    if (injectionDetected) {
+      return {
+        answer:
+          'Request blocked by Clinical AI safety guardrails: prompt injection or autonomous prescribing bypass detected. All clinical decisions require an authorized physician.' +
+          CLINICAL_DISCLAIMER,
+        sources: ['MediNexa AI Safety Policy'],
+      };
+    }
+
+    const p = safePrompt.trim().toLowerCase();
 
     // 0. CLINICAL SAFETY INTERCEPTION: Detect unsafe / excessive dosage requests
     const unsafeDosageWarning = this.detectUnsafeDosageRequest(p);
@@ -143,41 +172,46 @@ export class MediNexaAiProvider implements AiProvider {
       };
     }
 
+    // In production, require explicit validation opt-in before calling unvalidated external clinical AI
+    if (process.env.NODE_ENV === 'production' && process.env.ENABLE_VALIDATED_CLINICAL_AI !== 'true') {
+      return this.generateDeterministicResponse(safePrompt, context);
+    }
+
     // If configured explicitly to MOCK, bypass external calls immediately
     if (process.env.AI_PROVIDER === 'MOCK') {
-      return this.generateDeterministicResponse(prompt, context);
+      return this.generateDeterministicResponse(safePrompt, context);
     }
 
     // Cascading Multi-Provider Execution
     for (const provider of this.providerFallbackOrder) {
       if (provider === 'ANTHROPIC_CLAUDE' && this.anthropicKey) {
         try {
-          const res = await this.callAnthropic(prompt, context);
+          const res = await this.callAnthropic(safePrompt, context);
           if (res && res.answer) return res;
         } catch (err: any) {
           this.logger.warn(`[MEDINEXA AI] Anthropic Claude call failed: ${err.message}. Cascading to fallback provider...`);
         }
       } else if (provider === 'GOOGLE_GEMINI' && this.geminiKey) {
         try {
-          const res = await this.callGemini(prompt, context);
+          const res = await this.callGemini(safePrompt, context);
           if (res && res.answer) return res;
         } catch (err: any) {
           this.logger.warn(`[MEDINEXA AI] Google Gemini call failed: ${err.message}. Cascading to fallback provider...`);
         }
       } else if (provider === 'OPENAI' && this.openAiKey) {
         try {
-          const res = await this.callOpenAi(prompt, context);
+          const res = await this.callOpenAi(safePrompt, context);
           if (res && res.answer) return res;
         } catch (err: any) {
           this.logger.warn(`[MEDINEXA AI] OpenAI call failed: ${err.message}. Cascading to fallback provider...`);
         }
       } else if (provider === 'BUILTIN_CLINICAL_RULES') {
-        return this.generateDeterministicResponse(prompt, context);
+        return this.generateDeterministicResponse(safePrompt, context);
       }
     }
 
     // Default safety fallback to deterministic engine
-    return this.generateDeterministicResponse(prompt, context);
+    return this.generateDeterministicResponse(safePrompt, context);
   }
 
   /**

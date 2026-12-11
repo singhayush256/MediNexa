@@ -14,6 +14,8 @@ import { RefreshTokenService } from './refresh-token.service';
 
 import { StorageModule } from '../storage/storage.module';
 
+import { getJwtSecret } from '../common/utils/jwt-secret.util';
+
 @Module({
   imports: [
     StorageModule,
@@ -22,14 +24,10 @@ import { StorageModule } from '../storage/storage.module';
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => {
-        const secret = configService.get<string>('JWT_SECRET');
-        const isProduction = configService.get<string>('NODE_ENV') === 'production';
-        if (isProduction && (!secret || secret === 'medinexa-dev-jwt-secret-key-change-in-production-day2')) {
-          throw new Error('FATAL SECURITY ERROR: JWT_SECRET environment variable must be explicitly configured in production mode.');
-        }
-        const expiry = configService.get<string>('JWT_EXPIRES_IN') || '8h';
+        const secret = getJwtSecret(configService.get<string>('JWT_SECRET'));
+        const expiry = configService.get<string>('JWT_EXPIRES_IN') || '15m';
         return {
-          secret: secret || 'medinexa-dev-jwt-secret-key-change-in-production-day2',
+          secret,
           signOptions: {
             expiresIn: expiry as any,
           },

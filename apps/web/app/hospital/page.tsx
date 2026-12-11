@@ -722,7 +722,9 @@ export default function HospitalPortalGatewayPage() {
 
         {/* Full Vault of Demo Accounts for Every Portal (2 Accounts each with Unique ID & Password) */}
         <div className="mt-12">
-          <PortalDemoAccountsHub onAutoFill={handleAutoFill} />
+          {(process.env.NEXT_PUBLIC_DEMO_MODE === 'true' || process.env.NODE_ENV !== 'production') && (
+            <PortalDemoAccountsHub onAutoFill={handleAutoFill} />
+          )}
         </div>
 
         {/* Security & Multi-Hospital Footer Banner (Matching Portal 1) */}

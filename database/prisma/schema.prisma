@@ -66,6 +66,11 @@ model OrganizationSubscription {
   autoRenew              Boolean            @default(true) @map("auto_renew")
   currentPeriodStart     DateTime           @default(now()) @map("current_period_start")
   currentPeriodEnd       DateTime           @map("current_period_end")
+  gracePeriodEnd         DateTime?          @map("grace_period_end")
+  cancelledAt            DateTime?          @map("cancelled_at")
+  cancellationReason     String?            @map("cancellation_reason")
+  adminOverrideBy        String?            @map("admin_override_by")
+  adminOverrideReason    String?            @map("admin_override_reason")
   stripeSubscriptionId   String?            @map("stripe_subscription_id")
   razorpaySubscriptionId String?            @map("razorpay_subscription_id")
   createdAt              DateTime           @default(now()) @map("created_at")
@@ -1772,9 +1777,16 @@ model FileAttachment {
   patientId    String             @map("patient_id")
   facilityId   String             @map("facility_id")
   uploadedById String             @map("uploaded_by_id")
-  encounterId  String?            @map("encounter_id")
-  admissionId  String?            @map("admission_id")
-  createdAt    DateTime           @default(now()) @map("created_at")
+  encounterId     String?            @map("encounter_id")
+  admissionId     String?            @map("admission_id")
+  scanStatus      String             @default("QUARANTINED") @map("scan_status") // UPLOAD, QUARANTINED, SCANNING, CLEAN, REJECTED
+  scannedAt       DateTime?          @map("scanned_at")
+  scanEngine      String?            @map("scan_engine")
+  scanError       String?            @map("scan_error")
+  retentionUntil  DateTime?          @map("retention_until")
+  legalHold       Boolean            @default(false) @map("legal_hold")
+  legalHoldReason String?            @map("legal_hold_reason")
+  createdAt       DateTime           @default(now()) @map("created_at")
   updatedAt    DateTime           @updatedAt @map("updated_at")
   audits       AttachmentAudit[]
   facility     Facility           @relation(fields: [facilityId], references: [id], onDelete: Cascade)
@@ -6369,4 +6381,92 @@ model SequenceCounter {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("sequence_counters")
+}
+
+
+/// PaymentOrder stores durable checkout orders / payment intents across restarts and concurrency.
+model PaymentOrder {
+  id               String    @id @default(uuid())
+  providerOrderId  String    @unique @map("provider_order_id")
+  idempotencyKey   String?   @unique @map("idempotency_key")
+  provider         String    @default("RAZORPAY")
+  mode             String    @default("TEST") // LIVE, TEST, DEMO
+  status           String    @default("CREATED") // CREATED, AUTHORIZED, CAPTURED, FAILED, CANCELLED, REFUNDED, PARTIALLY_REFUNDED
+  context          String
+  entityId         String?   @map("entity_id")
+  patientId        String?   @map("patient_id")
+  facilityId       String?   @map("facility_id")
+  organizationId   String?   @map("organization_id")
+  currency         String    @default("INR")
+  amountMinor      Int       @map("amount_minor")
+  taxRateBps       Int       @default(0) @map("tax_rate_bps")
+  taxAmountMinor   Int       @default(0) @map("tax_amount_minor")
+  providerPaymentId String?  @unique @map("provider_payment_id")
+  invoiceId        String?   @map("invoice_id")
+  failureReason    String?   @map("failure_reason")
+  metadata         String?
+  expiresAt        DateTime? @map("expires_at")
+  capturedAt       DateTime? @map("captured_at")
+  failedAt         DateTime? @map("failed_at")
+  cancelledAt      DateTime? @map("cancelled_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  @@index([patientId, createdAt])
+  @@index([facilityId, status])
+  @@index([entityId, context])
+  @@map("payment_orders")
+}
+
+/// PaymentWebhookEvent provides durable replay protection and auditability for payment webhooks.
+model PaymentWebhookEvent {
+  id             String    @id @default(uuid())
+  provider       String    @default("RAZORPAY")
+  eventId        String    @unique @map("event_id")
+  eventType      String    @map("event_type")
+  signatureValid Boolean   @default(false) @map("signature_valid")
+  payloadHash    String    @map("payload_hash")
+  status         String    @default("PROCESSED") // PROCESSED, IGNORED, FAILED
+  errorMessage   String?   @map("error_message")
+  processedAt    DateTime  @default(now()) @map("processed_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@index([provider, eventType])
+  @@map("payment_webhook_events")
+}
+
+/// TaxConfiguration stores facility/organization-level configurable tax rates by clinical/SaaS category.
+model TaxConfiguration {
+  id             String   @id @default(uuid())
+  organizationId String?  @map("organization_id")
+  facilityId     String?  @map("facility_id")
+  category       String   // CONSULTATION, APPOINTMENT, PHARMACY, LAB, ADMISSION_ADVANCE, SAAS_SUBSCRIPTION
+  taxName        String   @default("GST") @map("tax_name")
+  hsnSacCode     String?  @map("hsn_sac_code")
+  rateBps        Int      @default(0) @map("rate_bps") // Basis points: 1800 = 18.00%, 1200 = 12.00%, 500 = 5.00%
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@unique([facilityId, category])
+  @@index([organizationId, category])
+  @@map("tax_configurations")
+}
+
+
+/// DataSubjectRequest tracks patient data access, export, and correction requests.
+model DataSubjectRequest {
+  id          String    @id @default(uuid())
+  patientId   String    @map("patient_id")
+  facilityId  String?   @map("facility_id")
+  requestType String    @map("request_type") // ACCESS_EXPORT, CORRECTION, ERASURE_REVIEW
+  status      String    @default("SUBMITTED") // SUBMITTED, IN_REVIEW, COMPLETED, REJECTED
+  details     String?
+  reviewedBy  String?   @map("reviewed_by")
+  reviewedAt  DateTime? @map("reviewed_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@index([patientId, status])
+  @@map("data_subject_requests")
 }

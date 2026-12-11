@@ -1,0 +1,50 @@
+name: MediNexa CI
+
+on:
+  push:
+    branches: [main, 'startup/**']
+  pull_request:
+    branches: [main, 'startup/**']
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared workspace packages
+        run: |
+          npm run build --workspace=@medinexa/types
+          npm run build --workspace=@medinexa/validation
+
+      - name: Generate Prisma client & validate schema
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/medinexa_ci?schema=public
+          DIRECT_URL: postgresql://postgres:postgres@localhost:5432/medinexa_ci?schema=public
+        run: |
+          npx prisma generate --schema=database/prisma/schema.prisma
+          npx prisma validate --schema=database/prisma/schema.prisma
+
+      - name: Lint API and Web
+        run: |
+          npm run lint --workspace=@medinexa/api
+          npm run lint --workspace=@medinexa/web
+
+      - name: Typecheck Web
+        run: npx tsc --noEmit -p apps/web/tsconfig.json
+
+      - name: Build API
+        run: npm run build --workspace=@medinexa/api
+
+      - name: Run API automated test suite
+        run: npm test --workspace=@medinexa/api
