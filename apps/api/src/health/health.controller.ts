@@ -71,7 +71,9 @@ export class HealthController {
       const isProduction = process.env.NODE_ENV === 'production';
       const storageProvider = (process.env.STORAGE_PROVIDER || (isProduction ? 'disabled' : 'local')).toLowerCase();
       const storageConfigured =
-        storageProvider === 'r2'
+        storageProvider === 'supabase'
+          ? Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY)
+          : storageProvider === 'r2'
           ? Boolean(
               (process.env.CLOUDFLARE_R2_ACCOUNT_ID || process.env.R2_ACCOUNT_ID) &&
               (process.env.CLOUDFLARE_R2_ACCESS_KEY_ID || process.env.R2_ACCESS_KEY_ID) &&
@@ -82,8 +84,11 @@ export class HealthController {
           ? false // S3 stub is disabled in production
           : !isProduction; // Local disk is only allowed in non-production
 
-      return {
-        status: 'ok',
+      const redisReady = !redisStatus.configured || redisStatus.connected;
+      const isReady = isProduction ? storageConfigured && redisReady : true;
+
+      const readinessPayload = {
+        status: isReady ? 'ok' : 'not_ready',
         service: 'MediNexa Enterprise API Gateway',
         version: '1.0.0',
         timestamp: new Date().toISOString(),
@@ -109,7 +114,16 @@ export class HealthController {
           environment: process.env.NODE_ENV || 'development',
         },
       };
+
+      if (!isReady) {
+        throw new HttpException(readinessPayload, HttpStatus.SERVICE_UNAVAILABLE);
+      }
+
+      return readinessPayload;
     } catch (error: any) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
       throw new HttpException(
         {
           status: 'degraded',

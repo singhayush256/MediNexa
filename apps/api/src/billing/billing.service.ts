@@ -59,10 +59,9 @@ export class BillingService {
   // ====================================================
   async createInvoice(dto: CreateInvoiceDto, user: any) {
     this.validateStaff(user);
-    let facilityId = this.resolveFacilityId(user, dto.facilityId);
+    const facilityId = this.resolveFacilityId(user, dto.facilityId);
     if (!facilityId) {
-      const firstFac = await this.prisma.facility.findFirst({ select: { id: true } });
-      facilityId = firstFac?.id || '';
+      throw new BadRequestException('Hospital facility context is required to create an invoice.');
     }
 
     const patient = await this.prisma.patientProfile.findUnique({ where: { id: dto.patientId } });
@@ -592,10 +591,9 @@ export class BillingService {
 
   async createClaim(dto: CreateClaimDto, user: any) {
     this.validateStaff(user);
-    let facilityId = this.resolveFacilityId(user);
+    const facilityId = this.resolveFacilityId(user, (dto as any).facilityId);
     if (!facilityId) {
-      const firstFac = await this.prisma.facility.findFirst({ select: { id: true } });
-      facilityId = firstFac?.id || '';
+      throw new BadRequestException('Hospital facility context is required to create an insurance claim.');
     }
     const claimNumber = `CLM-${Date.now().toString().slice(-6)}-${Math.floor(1000 + Math.random() * 9000)}`;
 

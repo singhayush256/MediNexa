@@ -193,4 +193,28 @@ export class PatientPortalController {
   async getAnalytics(@Query('patientId') patientId: string, @Req() req: any) {
     return this.patientPortalService.getAnalytics(req.user, patientId);
   }
+
+  // 16. DPDP Data Subject Requests (Access, Correction, Erasure Review) & Grievances
+  @Get('data-requests')
+  async getDataSubjectRequests(@Query('patientId') patientId: string, @Req() req: any) {
+    return this.patientPortalService.getDataSubjectRequests(req.user, patientId);
+  }
+
+  @Post('data-requests')
+  async submitDataSubjectRequest(
+    @Body() body: { requestType: 'ACCESS_EXPORT' | 'CORRECTION' | 'ERASURE_REVIEW'; details?: string },
+    @Query('patientId') patientId: string,
+    @Req() req: any,
+  ) {
+    return this.patientPortalService.submitDataSubjectRequest(body, req.user, patientId);
+  }
+
+  @Post('grievances')
+  async submitGrievance(
+    @Body() body: { subject: string; description: string },
+    @Query('patientId') patientId: string,
+    @Req() req: any,
+  ) {
+    return this.patientPortalService.submitGrievance(body, req.user, patientId);
+  }
 }

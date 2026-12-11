@@ -1,5 +1,9 @@
-import { Controller, Get, Post, Body, Param, Query, HttpCode, HttpStatus, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Query, HttpCode, HttpStatus, UseGuards, Req } from '@nestjs/common';
 import { RateLimiterGuard } from '../common/guards/rate-limiter.guard';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RoleCode } from '@medinexa/types';
 import { PublicService } from './public.service';
 import { OrganizationService } from '../organization/organization.service';
 import { PublicDoctorQueryDto } from './dto/public-doctor-query.dto';
@@ -78,5 +82,12 @@ export class PublicController {
     },
   ) {
     return this.publicService.submitDemoEnquiry(dto);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleCode.MEDINEXA_ADMIN, RoleCode.SUPER_ADMIN)
+  @Get('demo-enquiries')
+  async getDemoEnquiries(@Req() req: any) {
+    return this.publicService.getDemoEnquiries(req.user);
   }
 }

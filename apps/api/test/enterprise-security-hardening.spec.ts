@@ -47,8 +47,21 @@ describe('Enterprise Security & Multi-Tenant Negative Authorization Suite', () =
       process.env.DEMO_MODE = 'true';
       assert.throws(() => validateProductionEnvironment(), /DEMO_MODE must not be enabled/);
 
-      process.env.DEMO_MODE = 'false';
-      assert.doesNotThrow(() => validateProductionEnvironment());
+      const snapshot = { ...process.env };
+      try {
+        process.env.DEMO_MODE = 'false';
+        process.env.DEMO_PAYMENT_MODE = 'false';
+        process.env.JWT_REFRESH_SECRET = 'super-strong-refresh-secret-key-at-least-32-chars';
+        process.env.DIRECT_URL = 'postgresql://user:pass@host:5432/db';
+        process.env.STORAGE_PROVIDER = 'supabase';
+        process.env.SUPABASE_URL = 'https://vault.example.supabase.co';
+        process.env.SUPABASE_SERVICE_ROLE_KEY = 'synthetic_service_role_key';
+        process.env.RAZORPAY_KEY_ID = 'rzp_live_placeholder';
+        process.env.RAZORPAY_KEY_SECRET = 'rzp_secret_placeholder';
+        assert.doesNotThrow(() => validateProductionEnvironment());
+      } finally {
+        process.env = snapshot;
+      }
     } finally {
       process.env.NODE_ENV = prevEnv;
       process.env.JWT_SECRET = prevSecret;

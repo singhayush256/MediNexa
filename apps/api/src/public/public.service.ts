@@ -331,4 +331,32 @@ export class PublicService {
       message: 'Thank you. Your demo enquiry has been recorded for our onboarding team.',
     };
   }
+
+  async getDemoEnquiries(user: any) {
+    const role = (user?.roleCode || user?.role?.code || '').toUpperCase();
+    if (role !== 'MEDINEXA_ADMIN' && role !== 'SUPER_ADMIN') {
+      throw new BadRequestException('Only platform administrators may view commercial demo enquiries.');
+    }
+    if (!(this.prisma as any).auditEvent?.findMany) {
+      return [];
+    }
+    const events = await (this.prisma as any).auditEvent.findMany({
+      where: { action: 'DEMO_ENQUIRY_SUBMITTED' },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+    return events.map((ev: any) => {
+      let parsed: any = {};
+      try {
+        parsed = ev.details ? JSON.parse(ev.details) : {};
+      } catch {}
+      return {
+        referenceId: ev.resource,
+        createdAt: ev.createdAt,
+        organizationName: parsed.organizationName || 'Unknown',
+        facilityType: parsed.facilityType || 'HOSPITAL_OR_CLINIC',
+        consentAccepted: Boolean(parsed.consentAccepted),
+      };
+    });
+  }
 }

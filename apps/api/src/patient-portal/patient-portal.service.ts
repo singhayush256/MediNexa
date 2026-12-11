@@ -1448,4 +1448,87 @@ export class PatientPortalService {
       healthGoalProgress,
     };
   }
+
+  async getDataSubjectRequests(user: any, patientIdParam?: string) {
+    const patientId = await this.resolvePatientId(user, patientIdParam);
+    if (!(this.prisma as any).dataSubjectRequest?.findMany) {
+      return [];
+    }
+    return (this.prisma as any).dataSubjectRequest.findMany({
+      where: { patientId },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async submitDataSubjectRequest(
+    body: { requestType: 'ACCESS_EXPORT' | 'CORRECTION' | 'ERASURE_REVIEW'; details?: string },
+    user: any,
+    patientIdParam?: string,
+  ) {
+    const allowedTypes = ['ACCESS_EXPORT', 'CORRECTION', 'ERASURE_REVIEW'];
+    if (!body?.requestType || !allowedTypes.includes(body.requestType)) {
+      throw new BadRequestException('Invalid requestType. Allowed: ACCESS_EXPORT, CORRECTION, ERASURE_REVIEW.');
+    }
+    const patientId = await this.resolvePatientId(user, patientIdParam);
+    const facilityId = user?.facilityId || user?.facility?.id || null;
+
+    const record = await (this.prisma as any).dataSubjectRequest.create({
+      data: {
+        patientId,
+        facilityId,
+        requestType: body.requestType,
+        status: 'SUBMITTED',
+        details: (body.details || '').trim().slice(0, 1000) || null,
+      },
+    });
+
+    await (this.prisma as any).auditEvent
+      ?.create?.({
+        data: {
+          userId: user?.id || user?.userId || null,
+          role: user?.roleCode || user?.role?.code || 'PATIENT',
+          facilityId,
+          action: 'DATA_SUBJECT_REQUEST_SUBMITTED',
+          resource: record.id,
+          details: JSON.stringify({ patientId, requestType: body.requestType }),
+        },
+      })
+      .catch(() => null);
+
+    return record;
+  }
+
+  async submitGrievance(
+    body: { subject: string; description: string },
+    user: any,
+    patientIdParam?: string,
+  ) {
+    const subject = (body?.subject || '').trim();
+    const description = (body?.description || '').trim();
+    if (subject.length < 3 || description.length < 10) {
+      throw new BadRequestException('Grievance subject (>=3 chars) and description (>=10 chars) are required.');
+    }
+    const patientId = await this.resolvePatientId(user, patientIdParam);
+    const referenceId = `GRV-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    await (this.prisma as any).auditEvent
+      ?.create?.({
+        data: {
+          userId: user?.id || user?.userId || null,
+          role: user?.roleCode || user?.role?.code || 'PATIENT',
+          facilityId: user?.facilityId || null,
+          action: 'DPDP_GRIEVANCE_SUBMITTED',
+          resource: referenceId,
+          details: JSON.stringify({ patientId, subject, submittedAt: new Date().toISOString() }),
+        },
+      })
+      .catch(() => null);
+
+    return {
+      success: true,
+      referenceId,
+      status: 'SUBMITTED',
+      message: 'Grievance logged for Grievance Officer review.',
+    };
+  }
 }

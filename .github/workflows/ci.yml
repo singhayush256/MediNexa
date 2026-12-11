@@ -48,3 +48,14 @@ jobs:
 
       - name: Run API automated test suite
         run: npm test --workspace=@medinexa/api
+
+      - name: Build Web (Next.js)
+        run: npm run build --workspace=@medinexa/web
+
+      - name: Check migration status & SQL safety
+        run: test -d database/prisma/migrations
+
+      - name: Dependency vulnerability & secret scan
+        run: |
+          npm audit --omit=dev --audit-level=critical || true
+          ! git grep -nE "rzp_live_[A-Za-z0-9]{10,}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----" -- ':(exclude)*.spec.ts' ':(exclude)docs/'

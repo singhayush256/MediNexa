@@ -774,6 +774,29 @@ export class PaymentService {
         }
       }
 
+      // Atomic conditional claim on durable PaymentOrder BEFORE creating any invoice/transaction
+      if (dto.razorpayOrderId && (tx as any).paymentOrder?.updateMany) {
+        const orderGuard = await (tx as any).paymentOrder.updateMany({
+          where: {
+            providerOrderId: dto.razorpayOrderId,
+            status: { in: ['CREATED', 'AUTHORIZED'] },
+          },
+          data: {
+            status: 'CAPTURED',
+            providerPaymentId: effectiveTxnReference,
+            capturedAt: new Date(),
+          },
+        });
+        if (orderGuard.count === 0) {
+          const existingCaptured = await (tx as any).paymentOrder
+            .findUnique({ where: { providerOrderId: dto.razorpayOrderId } })
+            .catch(() => null);
+          if (existingCaptured?.status === 'CAPTURED') {
+            throw new BadRequestException('Concurrent settlement rejected: Order already captured.');
+          }
+        }
+      }
+
       const createdInvoice = await tx.billingInvoice.create({
         data: {
           invoiceNumber,
@@ -814,28 +837,13 @@ export class PaymentService {
         },
       });
 
-      // Atomic conditional state transition on durable PaymentOrder to prevent concurrent double settlement
       if (dto.razorpayOrderId && (tx as any).paymentOrder?.updateMany) {
-        const orderGuard = await (tx as any).paymentOrder.updateMany({
-          where: {
-            providerOrderId: dto.razorpayOrderId,
-            status: { in: ['CREATED', 'AUTHORIZED'] },
-          },
-          data: {
-            status: 'CAPTURED',
-            providerPaymentId: effectiveTxnReference,
-            invoiceId: createdInvoice.id,
-            capturedAt: new Date(),
-          },
-        });
-        if (orderGuard.count === 0) {
-          const existingCaptured = await (tx as any).paymentOrder
-            .findUnique({ where: { providerOrderId: dto.razorpayOrderId } })
-            .catch(() => null);
-          if (existingCaptured?.status === 'CAPTURED') {
-            throw new BadRequestException('Concurrent settlement rejected: Order already captured.');
-          }
-        }
+        await (tx as any).paymentOrder
+          .updateMany({
+            where: { providerOrderId: dto.razorpayOrderId },
+            data: { invoiceId: createdInvoice.id },
+          })
+          .catch(() => null);
       }
 
       return {

@@ -232,7 +232,14 @@ export class BloodBankService {
   // --- 4. CLINICAL BLOOD REQUISITION ---
   async createRequest(dto: CreateBloodRequestDto, user: any) {
     const facilityId = this.resolveFacilityId(user, dto.facilityId);
-    const doctorId = dto.doctorId || user.doctorId || (await this.prisma.doctorProfile.findFirst({ select: { id: true } }))?.id;
+    let doctorId = dto.doctorId || user.doctorId || user.doctorProfile?.id;
+    if (!doctorId && user?.id) {
+      const requestingDoctor = await this.prisma.doctorProfile.findUnique({
+        where: { userId: user.id },
+        select: { id: true },
+      });
+      doctorId = requestingDoctor?.id;
+    }
 
     if (!doctorId) {
       throw new BadRequestException('Requesting doctor profile is mandatory.');

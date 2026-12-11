@@ -46,12 +46,11 @@ export class CommandCenterService {
   // --- 1. OVERALL EXECUTIVE DASHBOARD ---
   async getDashboard(user: any, facilityId?: string) {
     this.checkExecutiveAccess(user);
-    let targetFacilityId = facilityId || user.facilityId || user.facility?.id;
+    const targetFacilityId = facilityId || user.facilityId || user.facility?.id;
     if (!targetFacilityId) {
-      const firstFac = await this.prisma.facility.findFirst({ select: { id: true } });
-      targetFacilityId = firstFac?.id;
+      throw new BadRequestException('Hospital facility context is required for Command Center dashboard.');
     }
-    this.checkFacilityIsolation(targetFacilityId!, user);
+    this.checkFacilityIsolation(targetFacilityId, user);
 
     const [
       totalBeds,
@@ -352,10 +351,13 @@ export class CommandCenterService {
 
   // --- 4. REAL-TIME UNIFIED HEALTHCARE PLATFORM METRICS ---
   async getRealtimeUnifiedMetrics(user: any, facilityId?: string) {
-    let targetFacilityId = facilityId || user?.facilityId || user?.doctorProfile?.facilityId;
-    if (!targetFacilityId) {
-      const firstFac = await this.prisma.facility.findFirst({ select: { id: true } });
-      targetFacilityId = firstFac?.id;
+    const targetFacilityId = facilityId || user?.facilityId || user?.doctorProfile?.facilityId;
+    const userRole = user?.roleCode || user?.role?.code || user?.role;
+    if (!targetFacilityId && userRole !== RoleCode.MEDINEXA_ADMIN) {
+      throw new BadRequestException('Hospital facility context is required for live facility metrics.');
+    }
+    if (targetFacilityId) {
+      this.checkFacilityIsolation(targetFacilityId, user);
     }
 
     const now = new Date();

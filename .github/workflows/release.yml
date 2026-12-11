@@ -1,0 +1,47 @@
+name: MediNexa Controlled Release (Staging -> Production)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: 'Deployment target environment'
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+
+jobs:
+  migrate-and-verify:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target_environment }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies (reproducible lockfile)
+        run: npm ci
+
+      - name: Generate Prisma client & validate schema
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+        run: |
+          npx prisma generate --schema=database/prisma/schema.prisma
+          npx prisma validate --schema=database/prisma/schema.prisma
+
+      - name: Apply backward-compatible database migrations
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+        run: npx prisma migrate deploy --schema=database/prisma/schema.prisma
+
+      - name: Verify live readiness endpoint after deploy
+        if: ${{ vars.API_READINESS_URL != '' }}
+        run: curl -fsS "${{ vars.API_READINESS_URL }}"

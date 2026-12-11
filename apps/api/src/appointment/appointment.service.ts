@@ -1182,17 +1182,14 @@ export class AppointmentService {
 
     let patientId = dto.patientId;
     if (!patientId) {
-      if (requestingUser?.role === RoleCode.PATIENT) {
+      const userRole = requestingUser?.roleCode || requestingUser?.role?.code || requestingUser?.role;
+      if (userRole === RoleCode.PATIENT && requestingUser?.id) {
         const p = await this.prisma.patientProfile.findUnique({ where: { userId: requestingUser.id } });
         patientId = p?.id;
       }
-      if (!patientId) {
-        const firstPat = await this.prisma.patientProfile.findFirst();
-        patientId = firstPat?.id;
-      }
     }
 
-    if (!patientId) throw new BadRequestException('No patient profile found for booking.');
+    if (!patientId) throw new BadRequestException('Explicit patientId is required for booking.');
 
     const doc = await this.prisma.doctorProfile.findUnique({
       where: { id: doctorId },
@@ -1200,7 +1197,11 @@ export class AppointmentService {
     });
     if (!doc) throw new NotFoundException('Doctor profile not found.');
 
-    const facility = await this.prisma.facility.findFirst();
+    const resolvedFacilityId = doc.facilityId || (dto as any).facilityId;
+    if (!resolvedFacilityId) {
+      throw new BadRequestException('Doctor facility context is required for appointment booking.');
+    }
+    const facility = { id: resolvedFacilityId };
     const apptDate = new Date(appointmentDate);
     apptDate.setHours(0, 0, 0, 0);
 

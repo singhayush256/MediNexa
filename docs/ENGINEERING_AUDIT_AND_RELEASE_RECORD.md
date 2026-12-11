@@ -178,3 +178,36 @@
 - **Public Trust, Marketing & Support Pages:** Added shared `PublicHeader`/`PublicFooter` (`apps/web/components/public/PublicShell.tsx`) and `/platform`, `/security`, `/request-demo`, `/about`, `/contact`, `/faq`, `/status`.
 - **SEO & Route Protection (`apps/web/app/robots.ts`, `apps/web/app/sitemap.ts`):** Restricted crawlers on `/dashboard/`, `/portal/`, `/super-admin/`, `/auth/`, `/api/`, `/unauthorized`; scoped `sitemap.xml` strictly to public routes.
 - **Lead Capture API (`apps/api/src/public/public.controller.ts`, `public.service.ts`):** Added rate-limited `POST /public/demo-enquiry` with honeypot spam protection, consent validation, and `AuditEvent` persistence, verified by `apps/api/test/phase8-public-leads.spec.ts`.
+
+---
+
+## Phase 9: Production Infrastructure, Deployment, DevSecOps & Reliability (2026-12-11)
+
+### Changes Implemented
+- **Dependency-Aware Readiness (`apps/api/src/health/health.controller.ts`):** Updated `getReadiness()` to validate PostgreSQL, configured Redis, and private `supabase`/`r2` object storage, returning HTTP 503 (`status: 'not_ready'`) in production whenever any mandatory dependency is unconfigured or unavailable.
+- **Startup Env Fail-Closed (`apps/api/src/common/utils/jwt-secret.util.ts`):** Expanded `validateProductionEnvironment()` to enforce `DIRECT_URL`, `JWT_REFRESH_SECRET` (≥32 chars), non-local `STORAGE_PROVIDER` credentials, `RAZORPAY_KEY_ID`/`RAZORPAY_KEY_SECRET`, and `DEMO_PAYMENT_MODE !== 'true'`.
+- **Deployment & CI/CD (`render.yaml`, `apps/api/.env.example`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`):** Updated `DEMO_MODE=false` template default, added security/payment/TURN/AI env declarations, added Web build + `npm audit` + secret scan in CI, and added a manual-approval-gated `release.yml` workflow.
+- **Runbooks & Tests:** Created `docs/ops/PHASE9_INFRASTRUCTURE_AND_DEVSECOPS.md` and `apps/api/test/phase9-infra-readiness.spec.ts`.
+
+---
+
+## Phase 10: Indian Healthcare SaaS Privacy, Compliance & Commercial Readiness (2026-12-11)
+
+### Deliverables Created
+- `docs/compliance/PHASE10_COMPLIANCE_GAP_AND_EVIDENCE_MATRIX.md`: Evidence-based gap assessment across DPDP Act 2023 / DPDP Rules 2025, ABDM HDMP, Telemedicine Practice Guidelines 2020, CERT-In 2022, Clinical Establishments / NMC, CDSCO MDR 2017 (SaMD), and GST; Data Fiduciary vs. Processor mapping; and unresolved legal/clinical approvals.
+- `docs/compliance/PHASE10_DRAFT_POLICIES_AND_AGREEMENTS.md`: Draft templates (marked for qualified legal/clinical review) for Privacy Notice, DPA, Customer Agreement/SLA, Terms of Service, Retention/Legal Hold, DSR, Breach Response, Vendor Assessment, Clinical AI Policy, and Telemedicine Consent.
+- `docs/compliance/PHASE10_COMMERCIAL_OPERATIONS_AND_ONBOARDING.md`: End-to-end commercial enquiry, verified facility onboarding, subscription lifecycle, PHI-free analytics, support escalation, and offboarding/export checklist.
+- **Technical Implementation Added:**
+  - `GET /patient-portal/data-requests`, `POST /patient-portal/data-requests` (`DataSubjectRequest` persistence + `AuditEvent`), and `POST /patient-portal/grievances` (`GRV-*` reference + `AuditEvent`) in `apps/api/src/patient-portal/`.
+  - `GET /public/demo-enquiries` (`MEDINEXA_ADMIN` / `SUPER_ADMIN` only) in `apps/api/src/public/`.
+  - Automated tests in `apps/api/test/phase10-compliance-commercial.spec.ts`.
+
+---
+
+## Phase 11: Independent QA, Security Regression, Performance & Reliability Testing (2026-12-11)
+
+### Key Findings & Final Gate
+- Independently reproduced full API & Web builds, ESLint, TypeScript, and **498 / 498** API tests across **154 suites** (`apps/api/test/phase11-qa-security-reliability.spec.ts` expanded to 9 independent tests, including fail-closed checks replacing remaining `findFirst()` fallbacks in `blood-bank`, `billing`, `appointment`, and `command-center`).
+- Discovered and fixed a concurrent `verifyPayment()` transaction ordering defect in `apps/api/src/payments/payment.service.ts` (moved atomic `PaymentOrder` capture claim before `billingInvoice.create()`).
+- Published `docs/qa/PHASE11_TEST_STRATEGY.md` and `docs/qa/PHASE11_FINAL_QA_REPORT.md`.
+- **Final Release Decision:** **NO-GO for Production** until `BLOCKED` / `NOT VERIFIED` staging gates (live PostgreSQL `migrate deploy` + PITR restore drill, live Redis/ClamAV/TURN/Razorpay sandbox, and multi-role browser E2E) pass in an isolated staging environment.
