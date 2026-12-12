@@ -347,87 +347,177 @@ export default function PatientAppointmentsPage() {
         endMins -= 60;
       }
       const endTimeStr = `${String(endHours).padStart(2, '0')}:${String(endMins).padStart(2, '0')}`;
-      const apptType = isEmergency ? 'EMERGENCY' : consultationType;
-      const paidTag = paymentOption === 'PAY_NOW' ? ` [PAID: ₹800 via Online UPI Ref: PAY-${Date.now().toString().slice(-6)}]` : ' [PAYMENT: Pending at Reception Desk]';
+      const apptType = isEmergency ? 'EMERGENCY' : isTelehealth ? 'VIDEO' : consultationType;
       const emergencyTag = isEmergency ? ' [HIGH PRIORITY EMERGENCY OPD]' : '';
-      const fullNotes = `${isTelehealth ? 'Patient requested Telemedicine Video Link' : 'In-Person Hospital OPD Visit'}${emergencyTag}${paidTag}`;
+      const fullNotes = `${isTelehealth ? 'Patient requested Telemedicine Video Consultation' : 'In-Person Hospital OPD Visit'}${emergencyTag}`;
 
-      let data: any = {};
-      try {
-        const res = await fetchWithTimeout(`${apiUrl}/appointments`, {
+      const res = await fetchWithTimeout(`${apiUrl}/appointments`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          doctorId: selectedDoctor.id,
+          appointmentDate: selectedDate,
+          startTime: slotToUse,
+          endTime: endTimeStr,
+          type: apptType,
+          requirePayment: paymentOption === 'PAY_NOW',
+          reason: reason.trim() || (isEmergency ? 'Urgent Emergency Consultation' : 'General OPD Consultation'),
+          notes: fullNotes,
+        }),
+      }, 12000);
+
+      if (!res.ok) {
+        const errPayload = await res.json().catch(() => ({}));
+        setBookingError(errPayload.message || 'Unable to book appointment slot. Please select another time.');
+        setBookingLoading(false);
+        return;
+      }
+
+      const data: any = await res.json();
+      let finalApptStatus = data.status || 'CONFIRMED';
+
+      if (paymentOption === 'PAY_NOW' && data?.id && data?.patientId) {
+        const payAmount = Number(selectedDoctor.consultationFee || (selectedDoctor as any).fee || 800);
+        const payContext = isTelehealth ? 'CONSULTATION' : 'APPOINTMENT';
+        const orderRes = await fetchWithTimeout(`${apiUrl}/payments/create-order`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
           body: JSON.stringify({
-            doctorId: selectedDoctor.id,
-            appointmentDate: selectedDate,
-            startTime: slotToUse,
-            endTime: endTimeStr,
-            type: apptType,
-            reason: reason.trim() || (isEmergency ? 'Urgent Emergency Consultation' : 'General OPD Consultation'),
-            notes: fullNotes,
+            amount: payAmount,
+            context: payContext,
+            patientId: data.patientId,
+            facilityId: data.facilityId,
+            entityId: data.id,
+            notes: `${payContext} fee for ${data.appointmentNumber || 'Consultation'}`,
           }),
-        }, 12000);
-        if (res.ok) {
-          data = await res.json();
-          if (paymentOption === 'PAY_NOW' && data?.id && data?.patientId) {
-            try {
-              const payAmount = Number(selectedDoctor.consultationFee || (selectedDoctor as any).fee || 800);
-              const payContext = isTelehealth ? 'CONSULTATION' : 'APPOINTMENT';
-              const orderRes = await fetchWithTimeout(`${apiUrl}/payments/create-order`, {
+        }, 10000);
+
+        if (!orderRes.ok) {
+          const orderErr = await orderRes.json().catch(() => ({}));
+          setBookingError(orderErr.message || 'Unable to initialize payment order. Please retry.');
+          setBookingLoading(false);
+          return;
+        }
+
+        const orderData = await orderRes.json();
+
+        const verifyOnBackend = async (verifyPayload: Record<string, any>) => {
+          const vRes = await fetchWithTimeout(`${apiUrl}/payments/verify`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify(verifyPayload),
+          }, 12000);
+          if (!vRes.ok) {
+            const vErr = await vRes.json().catch(() => ({}));
+            throw new Error(vErr.message || 'Server payment verification failed.');
+          }
+          return vRes.json();
+        };
+
+        if (orderData.mode === 'DEMO' || String(orderData.orderId || '').startsWith('DEMO_')) {
+          await verifyOnBackend({
+            razorpayOrderId: orderData.orderId,
+            razorpayPaymentId: `DEMO_TXN_${Date.now()}`,
+            patientId: data.patientId,
+            facilityId: data.facilityId,
+            context: payContext,
+            amount: orderData.amount || payAmount,
+            entityId: data.id,
+            paymentMethod: 'UPI',
+          });
+          finalApptStatus = 'CONFIRMED';
+        } else {
+          // Load official Razorpay Checkout script for TEST/LIVE gateway verification
+          await new Promise<void>((resolve, reject) => {
+            if (typeof window !== 'undefined' && (window as any).Razorpay) {
+              resolve();
+              return;
+            }
+            const script = document.createElement('script');
+            script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+            script.onload = () => resolve();
+            script.onerror = () => reject(new Error('Failed to load Razorpay Checkout SDK.'));
+            document.body.appendChild(script);
+          });
+
+          await new Promise<void>((resolve, reject) => {
+            const rzp = new (window as any).Razorpay({
+              key: orderData.keyId,
+              amount: Math.round((orderData.amount || payAmount) * 100),
+              currency: orderData.currency || 'INR',
+              name: 'MediNexa Healthcare',
+              description: `${payContext} — ${data.appointmentNumber || 'Appointment'}`,
+              order_id: orderData.orderId,
+              handler: async (response: any) => {
+                try {
+                  await verifyOnBackend({
+                    razorpayOrderId: response.razorpay_order_id || orderData.orderId,
+                    razorpayPaymentId: response.razorpay_payment_id,
+                    razorpaySignature: response.razorpay_signature,
+                    patientId: data.patientId,
+                    facilityId: data.facilityId,
+                    context: payContext,
+                    amount: orderData.amount || payAmount,
+                    entityId: data.id,
+                  });
+                  finalApptStatus = 'CONFIRMED';
+                  resolve();
+                } catch (err) {
+                  reject(err);
+                }
+              },
+              modal: {
+                ondismiss: async () => {
+                  await fetchWithTimeout(`${apiUrl}/payments/mark-failed`, {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                    },
+                    body: JSON.stringify({
+                      razorpayOrderId: orderData.orderId,
+                      reason: 'Checkout dismissed by patient',
+                    }),
+                  }, 5000).catch(() => null);
+                  reject(new Error('Payment cancelled. Your slot lock was released so you can retry.'));
+                },
+              },
+            });
+            rzp.on('payment.failed', async (failResp: any) => {
+              await fetchWithTimeout(`${apiUrl}/payments/mark-failed`, {
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json',
                   ...(token ? { Authorization: `Bearer ${token}` } : {}),
                 },
                 body: JSON.stringify({
-                  amount: payAmount,
-                  context: payContext,
-                  patientId: data.patientId,
-                  facilityId: data.facilityId,
-                  entityId: data.id,
-                  notes: `${payContext} fee for ${data.appointmentNumber || 'Consultation'}`,
+                  razorpayOrderId: orderData.orderId,
+                  reason: failResp?.error?.description || 'Razorpay payment failed',
                 }),
-              }, 10000);
-              if (orderRes.ok) {
-                const orderData = await orderRes.json();
-                await fetchWithTimeout(`${apiUrl}/payments/verify`, {
-                  method: 'POST',
-                  headers: {
-                    'Content-Type': 'application/json',
-                    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-                  },
-                  body: JSON.stringify({
-                    razorpayOrderId: orderData.orderId,
-                    razorpayPaymentId: `DEMO_TXN_${Date.now()}`,
-                    patientId: data.patientId,
-                    facilityId: data.facilityId,
-                    context: payContext,
-                    amount: payAmount,
-                    entityId: data.id,
-                    paymentMethod: 'UPI',
-                  }),
-                }, 10000);
-              }
-            } catch (payErr) {
-              console.warn('Payment verification request failed:', payErr);
-            }
-          }
+              }, 5000).catch(() => null);
+              reject(new Error(failResp?.error?.description || 'Payment failed. Please retry.'));
+            });
+            rzp.open();
+          });
         }
-      } catch (e) {
-        console.warn('API booking unreachable, falling back to local confirmed booking');
       }
 
       const prefix = isEmergency ? 'APT-EMG' : 'APT';
       const appointmentNumber = data.appointmentNumber || `${prefix}-${Date.now().toString().slice(-6)}`;
 
-      // Format appointment object to guarantee immediate UI appearance
       const createdAppt = {
-        id: data.id || `local-${Date.now()}`,
+        id: data.id,
         appointmentNumber,
-        status: isEmergency ? 'CONFIRMED' : (data.status || 'CONFIRMED'),
+        status: isEmergency ? 'CONFIRMED' : finalApptStatus,
         appointmentDate: data.appointmentDate || selectedDate,
         startTime: data.startTime || slotToUse,
         endTime: data.endTime || endTimeStr,

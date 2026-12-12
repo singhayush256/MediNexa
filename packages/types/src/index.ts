@@ -1357,6 +1357,7 @@ export enum AppointmentType {
 }
 
 export enum AppointmentStatus {
+  PENDING_PAYMENT = 'PENDING_PAYMENT',
   REQUESTED = 'REQUESTED',
   CONFIRMED = 'CONFIRMED',
   CHECKED_IN = 'CHECKED_IN',
@@ -1365,6 +1366,8 @@ export enum AppointmentStatus {
   CANCELLED = 'CANCELLED',
   NO_SHOW = 'NO_SHOW',
   RESCHEDULED = 'RESCHEDULED',
+  REFUND_PENDING = 'REFUND_PENDING',
+  REFUNDED = 'REFUNDED',
 }
 
 export enum ScheduleStatus {

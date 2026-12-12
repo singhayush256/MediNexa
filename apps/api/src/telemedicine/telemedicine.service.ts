@@ -16,6 +16,7 @@ import { UpdateSessionStatusDto } from './dto/update-session-status.dto';
 import { SessionStatus, ParticipantRole, NoteType, NoteStatus, PrescriptionStatus, AppointmentStatus } from '@prisma/client';
 import { RoleCode } from '@medinexa/types';
 import { randomUUID } from 'crypto';
+import { AccessToken } from 'livekit-server-sdk';
 
 @Injectable()
 export class TelemedicineService {
@@ -118,6 +119,55 @@ export class TelemedicineService {
     }
   }
 
+  private async generateLiveKitAccessToken(
+    session: any,
+    user: any,
+    participantRole: ParticipantRole,
+  ): Promise<{ token: string | null; livekitUrl: string | null; provider: string }> {
+    const apiKey = (process.env.LIVEKIT_API_KEY || '').trim();
+    const apiSecret = (process.env.LIVEKIT_API_SECRET || '').trim();
+    const livekitUrl = (process.env.LIVEKIT_URL || '').trim();
+    const roomName = session.livekitRoomName || session.roomName;
+
+    if (!apiKey || !apiSecret || !livekitUrl) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new BadRequestException(
+          'LiveKit video service is not configured on the server (LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET).',
+        );
+      }
+      return {
+        token: null,
+        livekitUrl: null,
+        provider: 'LIVEKIT_UNCONFIGURED',
+      };
+    }
+
+    const identity = String(user.id || user.userId);
+    const displayName =
+      [user.firstName, user.lastName].filter(Boolean).join(' ').trim() ||
+      (participantRole === ParticipantRole.DOCTOR ? 'Attending Doctor' : 'Patient');
+
+    const at = new AccessToken(apiKey, apiSecret, {
+      identity,
+      name: displayName,
+      ttl: '2h',
+    });
+    at.addGrant({
+      roomJoin: true,
+      room: roomName,
+      canPublish: true,
+      canSubscribe: true,
+      canPublishData: true,
+    });
+
+    const token = await at.toJwt();
+    return {
+      token,
+      livekitUrl,
+      provider: 'LIVEKIT',
+    };
+  }
+
   async createSession(dto: CreateTelemedicineSessionDto, user: any) {
     let facilityId = dto.facilityId || user.facilityId || user.facility?.id;
 
@@ -130,22 +180,26 @@ export class TelemedicineService {
     }
 
     if (!facilityId) {
-      const firstFac = await this.prisma.facility.findFirst({ select: { id: true } });
-      facilityId = firstFac?.id;
+      throw new BadRequestException('Facility context is required to create a telemedicine session.');
     }
 
     const roomName = `telemed-room-${randomUUID().substring(0, 8)}`;
-    const roomToken = `token-rtc-${randomUUID()}`;
     const scheduledStartTime = dto.scheduledStartTime ? new Date(dto.scheduledStartTime) : new Date();
+    const beforeMins = Number(process.env.TELEMEDICINE_JOIN_WINDOW_MINUTES_BEFORE || 15);
+    const afterMins = Number(process.env.TELEMEDICINE_JOIN_WINDOW_MINUTES_AFTER || 30);
 
-    const session = await this.prisma.telemedicineSession.create({
+    const session = await (this.prisma.telemedicineSession as any).create({
       data: {
         appointmentId: dto.appointmentId,
-        facilityId: facilityId!,
+        facilityId,
         patientId: dto.patientId,
         doctorId: dto.doctorId,
         roomName,
-        roomToken,
+        livekitRoomName: roomName,
+        videoProvider: 'LIVEKIT',
+        roomToken: null,
+        windowStartsAt: new Date(scheduledStartTime.getTime() - beforeMins * 60000),
+        windowEndsAt: new Date(scheduledStartTime.getTime() + (30 + afterMins) * 60000),
         status: SessionStatus.SCHEDULED,
         scheduledStartTime,
         notes: dto.notes,
@@ -157,7 +211,7 @@ export class TelemedicineService {
       },
     });
 
-    this.logger.log(`[TELEMEDICINE SESSION CREATED] Session #${session.id} (Room: ${roomName})`);
+    this.logger.log(`[TELEMEDICINE SESSION CREATED] Session #${session.id} (LiveKit Room: ${roomName})`);
     return session;
   }
 
@@ -182,9 +236,13 @@ export class TelemedicineService {
   }
 
   async joinSession(id: string, dto: JoinSessionDto | undefined, user: any) {
-    const session = await this.prisma.telemedicineSession.findUnique({
+    const session: any = await this.prisma.telemedicineSession.findUnique({
       where: { id },
-      include: { doctor: true, patient: true },
+      include: {
+        doctor: { include: { user: true } },
+        patient: { include: { user: true } },
+        appointment: { include: { invoices: true } },
+      },
     });
 
     if (!session) {
@@ -197,9 +255,35 @@ export class TelemedicineService {
       throw new BadRequestException(`Cannot join telemedicine session: Session is already ${session.status}.`);
     }
 
-    const userId = user.id || user.userId;
     const userRole = user.roleCode || user.role?.code;
+    const appt = session.appointment;
+    if (appt && userRole !== RoleCode.MEDINEXA_ADMIN) {
+      if (
+        appt.status === ('PENDING_PAYMENT' as any) ||
+        appt.status === AppointmentStatus.CANCELLED ||
+        appt.status === ('REFUNDED' as any)
+      ) {
+        throw new ForbiddenException(`Cannot join consultation while appointment is ${appt.status}.`);
+      }
+
+      const hasPaidInvoice = Array.isArray(appt.invoices) && appt.invoices.some((inv: any) => inv.paymentStatus === 'PAID');
+      if (appt.consultationFeeMinor > 0 && appt.paymentStatus !== 'PAID' && !hasPaidInvoice) {
+        throw new ForbiddenException('Consultation payment must be verified before joining the video room.');
+      }
+
+      const nowMs = Date.now();
+      if (session.windowStartsAt && nowMs < new Date(session.windowStartsAt).getTime()) {
+        throw new ForbiddenException('Video consultation room is not open yet. Please join during your appointment window.');
+      }
+      if (session.windowEndsAt && nowMs > new Date(session.windowEndsAt).getTime()) {
+        throw new ForbiddenException('The scheduled appointment join window has expired.');
+      }
+    }
+
+    const userId = user.id || user.userId;
     const participantRole = userRole === RoleCode.DOCTOR ? ParticipantRole.DOCTOR : ParticipantRole.PATIENT;
+
+    const livekitCreds = await this.generateLiveKitAccessToken(session, user, participantRole);
 
     // Log participant entry
     await this.prisma.telemedicineParticipant.create({
@@ -207,7 +291,7 @@ export class TelemedicineService {
         sessionId: id,
         userId,
         role: participantRole,
-        deviceInfo: dto?.deviceInfo || 'Web Browser RTC Client',
+        deviceInfo: dto?.deviceInfo || 'Web Browser LiveKit Client',
       },
     });
 
@@ -219,12 +303,47 @@ export class TelemedicineService {
       });
     }
 
+    // Notify counterparty of participant join
+    if (this.notificationService) {
+      if (participantRole === ParticipantRole.PATIENT && session.doctor?.userId) {
+        const patName = session.patient?.user
+          ? `${session.patient.user.firstName} ${session.patient.user.lastName}`.trim()
+          : 'Your patient';
+        await this.notificationService
+          .createNotification({
+            userId: session.doctor.userId,
+            type: 'APPOINTMENT_CONFIRMED' as any,
+            title: 'Patient Joined Video Consultation',
+            message: `${patName} has joined the video consultation waiting room.`,
+            entityType: 'TelemedicineSession',
+            entityId: session.id,
+          })
+          .catch(() => null);
+      } else if (participantRole === ParticipantRole.DOCTOR && session.patient?.userId) {
+        const docName = session.doctor?.user
+          ? `Dr. ${session.doctor.user.firstName} ${session.doctor.user.lastName}`.trim()
+          : 'Your doctor';
+        await this.notificationService
+          .createNotification({
+            userId: session.patient.userId,
+            type: 'APPOINTMENT_CONFIRMED' as any,
+            title: 'Doctor Joined Video Consultation',
+            message: `${docName} has joined the video consultation room.`,
+            entityType: 'TelemedicineSession',
+            entityId: session.id,
+          })
+          .catch(() => null);
+      }
+    }
+
     this.logger.log(`[TELEMEDICINE JOIN] User ${userId} joined session #${id} as ${participantRole}`);
 
     return {
       sessionId: session.id,
-      roomName: session.roomName,
-      roomToken: session.roomToken,
+      roomName: session.livekitRoomName || session.roomName,
+      livekitUrl: livekitCreds.livekitUrl,
+      token: livekitCreds.token,
+      provider: livekitCreds.provider,
       status: session.status === SessionStatus.SCHEDULED ? SessionStatus.WAITING : session.status,
       participantRole,
     };
@@ -482,6 +601,10 @@ export class TelemedicineService {
       throw new NotFoundException(`Telemedicine Session with ID '${sessionId}' not found.`);
     }
     this.checkSessionParticipantOrAdmin(session, user);
+    const userRole = user.roleCode || user.role?.code;
+    if (userRole === RoleCode.PATIENT) {
+      throw new ForbiddenException('Only authorized clinicians can save consultation SOAP notes.');
+    }
 
     const patientId = body.patientId || session.patientId || session.appointment?.patientId;
     if (!patientId) {
@@ -546,6 +669,10 @@ export class TelemedicineService {
       throw new NotFoundException(`Telemedicine Session with ID '${sessionId}' not found.`);
     }
     this.checkSessionParticipantOrAdmin(session, user);
+    const userRole = user.roleCode || user.role?.code;
+    if (userRole === RoleCode.PATIENT) {
+      throw new ForbiddenException('Only an authorized doctor can issue a digital prescription.');
+    }
 
     const patientId = body.patientId || session.patientId || session.appointment?.patientId;
     if (!patientId) {
@@ -611,6 +738,19 @@ export class TelemedicineService {
     });
 
     this.logger.log(`[TELEMEDICINE] Issued e-prescription #${prescriptionNumber} for patient #${patientId}`);
+
+    if (session.patient?.userId && this.notificationService) {
+      await this.notificationService
+        .createNotification({
+          userId: session.patient.userId,
+          type: 'PRESCRIPTION_ISSUED' as any,
+          title: 'Digital Prescription Available',
+          message: `Your digital prescription (${prescriptionNumber}) from your telemedicine consultation is now available.`,
+          entityType: 'Prescription',
+          entityId: prescription.id,
+        })
+        .catch(() => null);
+    }
 
     return {
       success: true,

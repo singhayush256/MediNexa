@@ -25,6 +25,7 @@ interface SessionData {
 
 export default function VirtualConsultationRoomPage({ params }: { params: { sessionId: string } }) {
   const [session, setSession] = useState<SessionData | null>(null);
+  const [joinCreds, setJoinCreds] = useState<{ livekitUrl?: string | null; token?: string | null } | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -79,11 +80,15 @@ export default function VirtualConsultationRoomPage({ params }: { params: { sess
       setSession(data);
       if (Array.isArray(data.chatMessages)) setChatMessages(data.chatMessages);
 
-      // Auto-join room
-      await fetch(`${apiUrl}/telemedicine/session/${params.sessionId}/join`, {
+      // Auto-join room and obtain ephemeral LiveKit credentials
+      const joinRes = await fetch(`${apiUrl}/telemedicine/session/${params.sessionId}/join`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       });
+      if (joinRes.ok) {
+        const joinData = await joinRes.json().catch(() => ({}));
+        setJoinCreds({ livekitUrl: joinData.livekitUrl || null, token: joinData.token || null });
+      }
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to load session');
     } finally {
@@ -284,6 +289,8 @@ export default function VirtualConsultationRoomPage({ params }: { params: { sess
                   ? `${session.patient.user.firstName} ${session.patient.user.lastName}`
                   : 'Patient'
               }
+              livekitUrl={joinCreds?.livekitUrl}
+              livekitToken={joinCreds?.token}
               onEndCall={handleEndConsultation}
             />
           </div>

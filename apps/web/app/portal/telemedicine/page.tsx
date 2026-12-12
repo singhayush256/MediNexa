@@ -29,6 +29,7 @@ interface TelemedSession {
 export default function PatientTelemedicinePage() {
   const [sessions, setSessions] = useState<TelemedSession[]>([]);
   const [activeSession, setActiveSession] = useState<TelemedSession | null>(null);
+  const [activeJoinCreds, setActiveJoinCreds] = useState<{ livekitUrl?: string | null; token?: string | null } | null>(null);
   const [loading, setLoading] = useState(true);
   const [joining, setJoining] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -95,6 +96,8 @@ export default function PatientTelemedicinePage() {
         const data = await res.json().catch(() => ({}));
         throw new Error(data.message || 'Not authorized to join this consultation.');
       }
+      const joinData = await res.json().catch(() => ({}));
+      setActiveJoinCreds({ livekitUrl: joinData.livekitUrl || null, token: joinData.token || null });
       setActiveSession(session);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Unable to join consultation room.');
@@ -181,7 +184,12 @@ export default function PatientTelemedicinePage() {
                   ? `Dr. ${activeSession.doctor.user.firstName} ${activeSession.doctor.user.lastName}`
                   : 'Doctor'
               }
-              onEndCall={() => setActiveSession(null)}
+              livekitUrl={activeJoinCreds?.livekitUrl}
+              livekitToken={activeJoinCreds?.token}
+              onEndCall={() => {
+                setActiveSession(null);
+                setActiveJoinCreds(null);
+              }}
             />
           </div>
         ) : (

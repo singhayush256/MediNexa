@@ -2033,46 +2033,62 @@ export default function DoctorAppointmentsPage() {
                 </div>
               </div>
 
-              {/* Video Interface Simulator */}
+              {/* Active LiveKit Telemedicine Consultations Queue */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <div className="lg:col-span-2 bg-slate-900 rounded-3xl overflow-hidden aspect-video relative flex items-center justify-center text-white shadow-2xl border border-slate-800">
-                  <div className="text-center space-y-3">
-                    <div className="w-20 h-20 rounded-full bg-blue-600/30 border border-blue-400 flex items-center justify-center mx-auto text-3xl animate-pulse">
-                      📹
+                <div className="lg:col-span-2 bg-slate-900 rounded-3xl p-6 text-white shadow-2xl border border-slate-800 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-bold text-base">LiveKit Encrypted Telemedicine Consultations</h3>
+                      <p className="text-xs text-slate-400">
+                        Launch an authorized two-way video room for confirmed, payment-verified consultations.
+                      </p>
                     </div>
-                    <h3 className="font-bold text-base">Virtual Telemedicine Room Active</h3>
-                    <p className="text-xs text-slate-400">
-                      Connected with patient Ayush Singh (Token #3) • WebRTC Encrypted HD Channel
-                    </p>
+                    <a
+                      href="/dashboard/telemedicine"
+                      className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition"
+                    >
+                      Open Telemedicine Suite
+                    </a>
                   </div>
 
-                  {/* Video Overlay Controls */}
-                  <div className="absolute bottom-4 left-0 right-0 flex items-center justify-center gap-3">
-                    <button
-                      onClick={() => setIsMicMuted(!isMicMuted)}
-                      className={`p-3 rounded-full text-xs font-bold transition cursor-pointer ${
-                        isMicMuted ? 'bg-rose-600 text-white' : 'bg-white/20 text-white hover:bg-white/30'
-                      }`}
-                    >
-                      {isMicMuted ? 'Muted' : 'Mic On'}
-                    </button>
-                    <button
-                      onClick={() => setIsVideoOff(!isVideoOff)}
-                      className={`p-3 rounded-full text-xs font-bold transition cursor-pointer ${
-                        isVideoOff ? 'bg-rose-600 text-white' : 'bg-white/20 text-white hover:bg-white/30'
-                      }`}
-                    >
-                      {isVideoOff ? 'Camera Off' : 'Camera On'}
-                    </button>
-                    <button
-                      onClick={() => {
-                        const appt = appointments.find((a) => a.type === 'TELEMEDICINE');
-                        if (appt) handleOpenCheckupModal(appt);
-                      }}
-                      className="px-4 py-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer shadow-lg"
-                    >
-                      End Call & Issue e-Rx
-                    </button>
+                  <div className="space-y-2.5">
+                    {appointments.filter((a) => a.type === 'TELEMEDICINE' || (a.type as string) === 'VIDEO').length === 0 ? (
+                      <div className="p-6 rounded-2xl bg-slate-800/60 text-center text-xs text-slate-400">
+                        No virtual video consultations in your queue right now.
+                      </div>
+                    ) : (
+                      appointments
+                        .filter((a) => a.type === 'TELEMEDICINE' || (a.type as string) === 'VIDEO')
+                        .slice(0, 6)
+                        .map((appt) => (
+                          <div
+                            key={appt.id}
+                            className="p-3.5 rounded-2xl bg-slate-800/80 border border-slate-700 flex flex-wrap items-center justify-between gap-3"
+                          >
+                            <div>
+                              <div className="text-sm font-bold">{appt.patientName || 'Patient'}</div>
+                              <div className="text-[11px] text-slate-400">
+                                {appt.startTime} • {appt.status}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <a
+                                href="/dashboard/telemedicine"
+                                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                              >
+                                Start Video Call
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenCheckupModal(appt)}
+                                className="px-3 py-1.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold"
+                              >
+                                Issue e-Rx
+                              </button>
+                            </div>
+                          </div>
+                        ))
+                    )}
                   </div>
                 </div>
 

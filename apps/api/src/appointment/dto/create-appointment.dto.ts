@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsEnum } from 'class-validator';
+import { IsString, IsOptional, IsEnum, IsArray, IsBoolean } from 'class-validator';
 import { AppointmentType } from '@medinexa/types';
 
 export class CreateAppointmentDto {
@@ -35,6 +35,23 @@ export class CreateAppointmentDto {
 
   @IsString()
   reason!: string;
+
+  @IsOptional()
+  @IsString()
+  symptoms?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  attachmentIds?: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  requirePayment?: boolean;
+
+  @IsOptional()
+  @IsString()
+  idempotencyKey?: string;
 
   @IsOptional()
   @IsString()

@@ -53,6 +53,13 @@ export class PaymentController {
     return this.paymentService.getPaymentHistory(patientId, facilityId, req.user);
   }
 
+  @UseGuards(JwtAuthGuard)
+  @Post('mark-failed')
+  @HttpCode(HttpStatus.OK)
+  async markOrderFailed(@Body() dto: { razorpayOrderId: string; reason?: string }, @Request() req: any) {
+    return this.paymentService.markOrderFailed(dto, req.user);
+  }
+
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(
     RoleCode.HOSPITAL_ADMIN,

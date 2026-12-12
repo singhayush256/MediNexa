@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { getApiBaseUrl } from '@/lib/api-config';
+import { LiveKitRoomView } from './LiveKitRoomView';
 import {
   Video,
   VideoOff,
@@ -23,6 +24,8 @@ interface TelemedicineVideoRoomProps {
   localRole: 'DOCTOR' | 'PATIENT';
   localLabel: string;
   remoteLabel: string;
+  livekitUrl?: string | null;
+  livekitToken?: string | null;
   onEndCall?: () => void;
 }
 
@@ -41,6 +44,38 @@ function getFallbackIceServers(): RTCIceServer[] {
 }
 
 export function TelemedicineVideoRoom({
+  sessionId,
+  localRole,
+  localLabel,
+  remoteLabel,
+  livekitUrl,
+  livekitToken,
+  onEndCall,
+}: TelemedicineVideoRoomProps) {
+  if (livekitUrl && livekitToken) {
+    return (
+      <LiveKitRoomView
+        livekitUrl={livekitUrl}
+        token={livekitToken}
+        localRole={localRole}
+        localLabel={localLabel}
+        remoteLabel={remoteLabel}
+        onEndCall={onEndCall}
+      />
+    );
+  }
+  return (
+    <WebRtcFallbackRoom
+      sessionId={sessionId}
+      localRole={localRole}
+      localLabel={localLabel}
+      remoteLabel={remoteLabel}
+      onEndCall={onEndCall}
+    />
+  );
+}
+
+function WebRtcFallbackRoom({
   sessionId,
   localRole,
   localLabel,

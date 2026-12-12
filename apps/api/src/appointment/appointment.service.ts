@@ -114,11 +114,23 @@ export class AppointmentService {
     const startOfDay = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], 0, 0, 0, 0));
     const endOfDay = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], 23, 59, 59, 999));
 
+    const now = new Date();
     const existingAppointments = await this.prisma.appointment.findMany({
       where: {
         doctorId,
         appointmentDate: { gte: startOfDay, lte: endOfDay },
-        status: { notIn: [AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW] },
+        status: {
+          notIn: [
+            AppointmentStatus.CANCELLED,
+            AppointmentStatus.NO_SHOW,
+            'REFUNDED' as any,
+          ],
+        },
+        OR: [
+          { status: { not: 'PENDING_PAYMENT' as any } },
+          { slotLockExpiresAt: { gt: now } },
+          { slotLockExpiresAt: null },
+        ],
       },
     });
 
@@ -334,20 +346,45 @@ export class AppointmentService {
         }
 
         // Check existing booking for same doctor, date & start time inside transaction
-        const existing = await tx.appointment.findFirst({
+        const now = new Date();
+        const existing: any = await tx.appointment.findFirst({
           where: {
             doctorId: dto.doctorId,
             appointmentDate: apptDate,
             startTime: dto.startTime,
-            status: { notIn: [AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW] },
           },
         });
 
         if (existing) {
-          throw new ConflictException(
-            `Doctor slot for date '${dto.appointmentDate}' at '${dto.startTime}' is already booked.`,
-          );
+          const isReleasedStatus =
+            existing.status === AppointmentStatus.CANCELLED ||
+            existing.status === AppointmentStatus.NO_SHOW ||
+            existing.status === ('REFUNDED' as any);
+          const isExpiredPaymentLock =
+            existing.status === ('PENDING_PAYMENT' as any) &&
+            existing.slotLockExpiresAt &&
+            new Date(existing.slotLockExpiresAt).getTime() <= now.getTime();
+
+          if (isReleasedStatus || isExpiredPaymentLock) {
+            await tx.appointment.delete({ where: { id: existing.id } });
+          } else {
+            throw new ConflictException(
+              `Doctor slot for date '${dto.appointmentDate}' at '${dto.startTime}' is already booked.`,
+            );
+          }
         }
+
+        const rawDto = dto as any;
+        const doctorRecord: any = await tx.doctorProfile.findUnique({
+          where: { id: dto.doctorId },
+          include: { specialty: true },
+        });
+        const feeInRupees = Number(doctorRecord?.consultationFee ?? doctorRecord?.specialty?.consultationFee ?? 0);
+        const consultationFeeMinor = Math.max(0, Math.round(feeInRupees * 100));
+        const isTelemedicinePendingPayment =
+          (['TELEMEDICINE', 'TELEHEALTH', 'VIDEO'].includes(String(dto.type)) || rawDto.requirePayment === true) &&
+          rawDto.requirePayment !== false &&
+          consultationFeeMinor > 0;
 
         const isEmergency = dto.type === AppointmentType.EMERGENCY;
         const appointmentNumber = this.personIdentityService
@@ -355,7 +392,7 @@ export class AppointmentService {
           : `MNX-APT-${dto.appointmentDate.replace(/-/g, '')}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
         const bookingSource =
-          (dto as any).bookingSource ||
+          rawDto.bookingSource ||
           (isEmergency
             ? 'EMERGENCY'
             : roleCode === RoleCode.RECEPTIONIST
@@ -374,7 +411,16 @@ export class AppointmentService {
             startTime: dto.startTime,
             endTime: dto.endTime,
             type: dto.type || AppointmentType.CONSULTATION,
-            status: isEmergency ? AppointmentStatus.CONFIRMED : AppointmentStatus.REQUESTED,
+            status: isEmergency
+              ? AppointmentStatus.CONFIRMED
+              : isTelemedicinePendingPayment
+              ? ('PENDING_PAYMENT' as any)
+              : AppointmentStatus.REQUESTED,
+            paymentStatus: 'PENDING' as any,
+            consultationFeeMinor,
+            slotLockExpiresAt: isTelemedicinePendingPayment ? new Date(Date.now() + 15 * 60 * 1000) : null,
+            symptoms: rawDto.symptoms || null,
+            attachmentIds: Array.isArray(rawDto.attachmentIds) ? rawDto.attachmentIds : [],
             bookingSource,
             idempotencyKey: idempotencyKey || undefined,
             reason: dto.reason,

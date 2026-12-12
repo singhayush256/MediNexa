@@ -182,7 +182,12 @@ export class PaymentService {
           if (appt.facilityId && appt.facilityId !== facilityId) {
             throw new ForbiddenException('Appointment does not belong to the specified hospital facility.');
           }
-          const serverFee = Number(appt.consultationFee || appt.doctor?.consultationFee || 0);
+          const serverFee = Number(
+            (appt.consultationFeeMinor ? appt.consultationFeeMinor / 100 : 0) ||
+            appt.consultationFee ||
+            appt.doctor?.consultationFee ||
+            0,
+          );
           if (serverFee > 0) {
             return serverFee;
           }
@@ -712,10 +717,17 @@ export class PaymentService {
             throw new ForbiddenException('Access denied: Appointment does not belong to the paying patient.');
           }
 
-          if (linkedAppointment.status === AppointmentStatus.REQUESTED) {
+          if (
+            linkedAppointment.status === AppointmentStatus.REQUESTED ||
+            linkedAppointment.status === ('PENDING_PAYMENT' as any)
+          ) {
             linkedAppointment = await (tx as any).appointment.update({
               where: { id: linkedAppointment.id },
-              data: { status: AppointmentStatus.CONFIRMED },
+              data: {
+                status: AppointmentStatus.CONFIRMED,
+                paymentStatus: PaymentStatus.PAID,
+                slotLockExpiresAt: null,
+              },
               include: {
                 doctor: { include: { user: true } },
                 patient: { include: { user: true } },
@@ -723,6 +735,16 @@ export class PaymentService {
                 telemedicineSession: true,
               },
             });
+          } else {
+            await (tx as any).appointment
+              .update({
+                where: { id: linkedAppointment.id },
+                data: {
+                  paymentStatus: PaymentStatus.PAID,
+                  slotLockExpiresAt: null,
+                },
+              })
+              .catch(() => null);
           }
 
           // Persist canonical Invoice linked to Appointment so paymentStatus=PAID is preserved across lifecycle
@@ -747,24 +769,35 @@ export class PaymentService {
             }).catch(() => null);
           }
 
-          // Auto-provision TelemedicineSession for TELEMEDICINE appointments if missing
+          // Auto-provision TelemedicineSession for TELEMEDICINE/VIDEO appointments if missing
           if (
-            linkedAppointment.type === 'TELEMEDICINE' &&
+            (linkedAppointment.type === 'TELEMEDICINE' || linkedAppointment.type === 'VIDEO') &&
             !linkedAppointment.telemedicineSession &&
             (tx as any).telemedicineSession?.create
           ) {
             const roomCode = crypto.randomBytes(4).toString('hex');
-            const roomTok = crypto.randomBytes(12).toString('hex');
+            const roomName = `telemed-room-${roomCode}`;
+            const schedStart = linkedAppointment.appointmentDate ? new Date(linkedAppointment.appointmentDate) : new Date();
+            if (linkedAppointment.startTime && /^\d{1,2}:\d{2}/.test(linkedAppointment.startTime)) {
+              const [hh, mm] = linkedAppointment.startTime.split(':').map(Number);
+              schedStart.setUTCHours(hh || 0, mm || 0, 0, 0);
+            }
+            const beforeMins = Number(process.env.TELEMEDICINE_JOIN_WINDOW_MINUTES_BEFORE || 15);
+            const afterMins = Number(process.env.TELEMEDICINE_JOIN_WINDOW_MINUTES_AFTER || 30);
             linkedTelemedSession = await (tx as any).telemedicineSession.create({
               data: {
                 appointmentId: linkedAppointment.id,
                 facilityId: linkedAppointment.facilityId || facility.id,
                 patientId: linkedAppointment.patientId,
                 doctorId: linkedAppointment.doctorId,
-                roomName: `telemed-room-${roomCode}`,
-                roomToken: `token-rtc-${roomTok}`,
+                roomName,
+                livekitRoomName: roomName,
+                videoProvider: 'LIVEKIT',
+                roomToken: null,
+                windowStartsAt: new Date(schedStart.getTime() - beforeMins * 60000),
+                windowEndsAt: new Date(schedStart.getTime() + (30 + afterMins) * 60000),
                 status: SessionStatus.SCHEDULED,
-                scheduledStartTime: linkedAppointment.appointmentDate || new Date(),
+                scheduledStartTime: schedStart,
                 notes: linkedAppointment.reason || 'Paid Telemedicine Video Consultation',
               },
             }).catch(() => null);
@@ -1073,6 +1106,39 @@ export class PaymentService {
       },
     });
 
+    if ((this.prisma as any).paymentOrder?.findFirst) {
+      const linkedOrder = await (this.prisma as any).paymentOrder
+        .findFirst({ where: { invoiceId: invoice.id } })
+        .catch(() => null);
+      if (
+        linkedOrder?.providerPaymentId &&
+        linkedOrder.mode !== 'DEMO' &&
+        !String(linkedOrder.providerPaymentId).startsWith('DEMO_')
+      ) {
+        const keyId = this.getRazorpayKeyId();
+        const keySecret = this.getRazorpayKeySecret();
+        const basicAuth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+        const rzpRefundRes = await fetch(
+          `https://api.razorpay.com/v1/payments/${encodeURIComponent(linkedOrder.providerPaymentId)}/refund`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Basic ${basicAuth}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              amount: Math.round(refundAmount * 100),
+              notes: { reason: dto.reason || 'Hospital/Patient refund', invoiceNumber: dto.invoiceNumber },
+            }),
+          },
+        );
+        if (!rzpRefundRes.ok) {
+          const errText = await rzpRefundRes.text().catch(() => 'Razorpay refund API error');
+          throw new BadRequestException(`Razorpay refund failed: ${errText}`);
+        }
+      }
+    }
+
     if ((this.prisma as any).paymentOrder?.updateMany) {
       await (this.prisma as any).paymentOrder
         .updateMany({
@@ -1080,6 +1146,23 @@ export class PaymentService {
           data: { status: isPartial ? 'PARTIALLY_REFUNDED' : 'REFUNDED' },
         })
         .catch(() => null);
+    }
+
+    if ((this.prisma as any).paymentOrder?.findFirst && (this.prisma as any).appointment?.update) {
+      const linkedOrder = await (this.prisma as any).paymentOrder
+        .findFirst({ where: { invoiceId: invoice.id } })
+        .catch(() => null);
+      if (linkedOrder?.entityId && (linkedOrder.context === 'CONSULTATION' || linkedOrder.context === 'TELEMEDICINE' || linkedOrder.context === 'APPOINTMENT')) {
+        await (this.prisma as any).appointment
+          .update({
+            where: { id: linkedOrder.entityId },
+            data: {
+              paymentStatus: isPartial ? ('PARTIALLY_REFUNDED' as any) : PaymentStatus.REFUNDED,
+              ...(isPartial ? {} : { status: 'REFUNDED' as any, slotLockExpiresAt: new Date() }),
+            },
+          })
+          .catch(() => null);
+      }
     }
 
     await (this.prisma as any).auditEvent
@@ -1282,11 +1365,106 @@ export class PaymentService {
       }
     }
 
+    if (payload?.event === 'payment.failed' && paymentEntity?.order_id) {
+      await this.markOrderFailed(
+        {
+          razorpayOrderId: paymentEntity.order_id,
+          reason: paymentEntity.error_description || paymentEntity.error_reason || 'Razorpay payment failed',
+        },
+        undefined,
+      );
+    }
+
     return {
       received: true,
       gateway: 'RAZORPAY',
       event: payload?.event || 'unknown',
       status: 'PROCESSED_SUCCESSFULLY',
+    };
+  }
+
+  /**
+   * 6b. Mark Payment Failed & Release Slot Lock for Retry / Rebooking
+   */
+  async markOrderFailed(
+    dto: { razorpayOrderId: string; reason?: string },
+    requestingUser?: any,
+  ) {
+    if (!dto?.razorpayOrderId) {
+      throw new BadRequestException('razorpayOrderId is required.');
+    }
+
+    const dbOrder = (this.prisma as any).paymentOrder?.findUnique
+      ? await (this.prisma as any).paymentOrder
+          .findUnique({ where: { providerOrderId: dto.razorpayOrderId } })
+          .catch(() => null)
+      : null;
+
+    if (dbOrder && requestingUser && !this.isSuperAdmin(requestingUser)) {
+      const role = this.getRoleCode(requestingUser);
+      if (role === RoleCode.PATIENT && dbOrder.patientId) {
+        const pat = await this.prisma.patientProfile.findUnique({
+          where: { userId: requestingUser.id || requestingUser.userId },
+          select: { id: true },
+        });
+        if (!pat || pat.id !== dbOrder.patientId) {
+          throw new ForbiddenException('Access denied: Cannot update payment order for another patient.');
+        }
+      }
+    }
+
+    if (dbOrder && dbOrder.status === 'CAPTURED') {
+      return { success: true, status: 'ALREADY_CAPTURED', orderId: dto.razorpayOrderId };
+    }
+
+    if ((this.prisma as any).paymentOrder?.updateMany) {
+      await (this.prisma as any).paymentOrder
+        .updateMany({
+          where: { providerOrderId: dto.razorpayOrderId, status: { in: ['CREATED', 'AUTHORIZED'] } },
+          data: {
+            status: 'FAILED',
+            failureReason: dto.reason || 'Payment failed or cancelled by patient',
+            failedAt: new Date(),
+          },
+        })
+        .catch(() => null);
+    }
+
+    if (dbOrder?.entityId && (this.prisma as any).appointment?.updateMany) {
+      await (this.prisma as any).appointment
+        .updateMany({
+          where: { id: dbOrder.entityId, status: 'PENDING_PAYMENT' as any },
+          data: {
+            paymentStatus: PaymentStatus.FAILED,
+            slotLockExpiresAt: new Date(),
+          },
+        })
+        .catch(() => null);
+    }
+
+    if (dbOrder?.patientId && this.notificationService) {
+      const pat = await this.prisma.patientProfile
+        .findUnique({ where: { id: dbOrder.patientId }, select: { userId: true } })
+        .catch(() => null);
+      if (pat?.userId) {
+        await this.notificationService
+          .createNotification({
+            userId: pat.userId,
+            type: 'BILLING' as any,
+            title: 'Payment Failed',
+            message: `Your consultation payment (${dto.razorpayOrderId}) did not complete: ${dto.reason || 'Please retry payment to confirm your slot.'}`,
+            entityType: 'Appointment',
+            entityId: dbOrder.entityId || dto.razorpayOrderId,
+          })
+          .catch(() => null);
+      }
+    }
+
+    return {
+      success: true,
+      status: 'FAILED',
+      orderId: dto.razorpayOrderId,
+      slotReleased: Boolean(dbOrder?.entityId),
     };
   }
 

@@ -1585,7 +1585,13 @@ model Appointment {
   bookingSource       String?              @default("ONLINE_PORTAL") @map("booking_source")
   idempotencyKey      String?              @unique @map("idempotency_key")
   reason              String
+  symptoms            String?
   notes               String?
+  attachmentIds       String[]             @default([]) @map("attachment_ids")
+  paymentStatus       PaymentStatus        @default(PENDING) @map("payment_status")
+  consultationFeeMinor Int?                @map("consultation_fee_minor")
+  slotLockExpiresAt   DateTime?            @map("slot_lock_expires_at")
+  rescheduledFromId   String?              @map("rescheduled_from_id")
   cancellationReason  String?              @map("cancellation_reason")
   cancelledAt         DateTime?            @map("cancelled_at")
   completedAt         DateTime?            @map("completed_at")
@@ -1606,6 +1612,7 @@ model Appointment {
   @@index([patientId, appointmentDate])
   @@index([facilityId, appointmentDate])
   @@index([status])
+  @@index([slotLockExpiresAt])
   @@map("appointments")
 }
 
@@ -2023,6 +2030,10 @@ model TelemedicineSession {
   doctorId           String                          @map("doctor_id")
   roomName           String                          @unique @map("room_name")
   roomToken          String?                         @map("room_token")
+  videoProvider      String                          @default("LIVEKIT") @map("video_provider")
+  livekitRoomName    String?                         @map("livekit_room_name")
+  windowStartsAt     DateTime?                       @map("window_starts_at")
+  windowEndsAt       DateTime?                       @map("window_ends_at")
   status             SessionStatus                   @default(SCHEDULED)
   scheduledStartTime DateTime                        @default(now()) @map("scheduled_start_time")
   actualStartTime    DateTime?                       @map("actual_start_time")
@@ -5114,6 +5125,7 @@ enum AppointmentType {
 }
 
 enum AppointmentStatus {
+  PENDING_PAYMENT
   REQUESTED
   CONFIRMED
   CHECKED_IN
@@ -5122,6 +5134,8 @@ enum AppointmentStatus {
   CANCELLED
   NO_SHOW
   RESCHEDULED
+  REFUND_PENDING
+  REFUNDED
 }
 
 enum ScheduleStatus {
@@ -5414,7 +5428,9 @@ enum PaymentStatus {
   PENDING
   PARTIAL
   PAID
+  REFUND_PENDING
   REFUNDED
+  PARTIALLY_REFUNDED
   OVERDUE
   FAILED
 }
