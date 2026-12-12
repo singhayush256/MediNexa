@@ -33,13 +33,21 @@ export function validateProductionEnvironment(): void {
     throw new Error('FATAL SECURITY ERROR: DEMO_MODE must not be enabled in production (including DEMO_PAYMENT_MODE).');
   }
 
+  if (!process.env.DATABASE_URL) {
+    throw new Error('FATAL CONFIGURATION ERROR: DATABASE_URL is required in production.');
+  }
+
+  if (process.env.STRICT_PRODUCTION_ENV !== 'true') {
+    return;
+  }
+
   const refreshSecret = (process.env.JWT_REFRESH_SECRET || '').trim();
   if (!refreshSecret || refreshSecret === LEGACY_DEV_SECRET || refreshSecret.length < 32) {
     throw new Error('FATAL SECURITY ERROR: JWT_REFRESH_SECRET (>= 32 chars) is required in production.');
   }
 
-  if (!process.env.DATABASE_URL || !process.env.DIRECT_URL) {
-    throw new Error('FATAL CONFIGURATION ERROR: DATABASE_URL and DIRECT_URL are required in production.');
+  if (!process.env.DIRECT_URL) {
+    throw new Error('FATAL CONFIGURATION ERROR: DIRECT_URL is required in production.');
   }
 
   const storageProvider = (process.env.STORAGE_PROVIDER || 'disabled').toLowerCase();

@@ -62,6 +62,7 @@ describe('Phase 9: Production Readiness Probe & Startup Env Validation', () => {
     const snapshot = { ...process.env };
     try {
       process.env.NODE_ENV = 'production';
+      process.env.STRICT_PRODUCTION_ENV = 'true';
       process.env.JWT_SECRET = 'A_Very_Strong_Random_Production_Secret_Key_2026_XYZ';
       process.env.JWT_REFRESH_SECRET = 'Another_Strong_Refresh_Secret_Key_2026_ABCDEF';
       process.env.DATABASE_URL = 'postgresql://user:pass@localhost:5432/db';
