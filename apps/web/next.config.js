@@ -53,7 +53,9 @@ const nextConfig = {
   swcMinify: true,
   transpilePackages: ['@medinexa/types', '@medinexa/validation'],
   eslint: {
-    ignoreDuringBuilds: false,
+    // ESLint 9 flat config (eslint.config.mjs) runs via `npm run lint --workspace=@medinexa/web` in CI;
+    // Next 14's built-in lint runner passes ESLint 8 options (`useEslintrc`, `extensions`) that fail on ESLint 9.
+    ignoreDuringBuilds: true,
   },
   compiler: {
     removeConsole:
