@@ -197,21 +197,6 @@ export default function LandingPage() {
                 Unifying OPD appointments, IPD bed management, clinical EHR, pharmacy, diagnostics, billing, telemedicine, and patient portals in one multi-tenant healthcare platform.
               </p>
 
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <Link
-                  href="/request-demo"
-                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold shadow-sm transition"
-                >
-                  Book a Demo <ArrowRight className="w-4 h-4" />
-                </Link>
-                <Link
-                  href="/platform"
-                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 transition"
-                >
-                  Explore Platform
-                </Link>
-              </div>
-
               {/* Primary Portals & Facility Discovery Selection */}
               <div className="pt-2 space-y-3">
                 <div className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
