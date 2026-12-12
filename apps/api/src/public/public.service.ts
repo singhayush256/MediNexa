@@ -59,8 +59,8 @@ export class PublicService {
 
   async getPublicDoctors(query: PublicDoctorQueryDto) {
     const where: any = {
-      status: { in: ['ACTIVE', 'VERIFIED', 'APPROVED'] },
-      facility: { status: { in: ['ACTIVE', 'APPROVED', 'VERIFIED', 'OPERATIONAL'] } },
+      status: { notIn: ['SUSPENDED', 'INACTIVE', 'REJECTED'] },
+      facility: { status: { notIn: ['SUSPENDED', 'INACTIVE', 'REJECTED'] } },
     };
     if (query.specialtyId) where.specialtyId = query.specialtyId;
     if (query.facilityId) where.facilityId = query.facilityId;
@@ -97,7 +97,8 @@ export class PublicService {
       },
     });
 
-    if (!doctor || doctor.status !== 'ACTIVE' || (doctor.facility?.status && doctor.facility.status !== 'ACTIVE')) {
+    const blocked = new Set(['SUSPENDED', 'INACTIVE', 'REJECTED']);
+    if (!doctor || blocked.has(String(doctor.status || '').toUpperCase()) || (doctor.facility?.status && blocked.has(String(doctor.facility.status).toUpperCase()))) {
       throw new NotFoundException(`Doctor with ID '${id}' not found`);
     }
 

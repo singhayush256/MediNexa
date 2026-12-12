@@ -35,11 +35,11 @@ export class DoctorService {
     if (filters.departmentId) where.departmentId = filters.departmentId;
     if (filters.specialtyId) where.specialtyId = filters.specialtyId;
 
-    // Public patient doctor discovery: only surface active/verified doctors in active/approved hospitals
+    // Public patient doctor discovery: exclude suspended/inactive/rejected doctors & facilities
     if (!roleCode || roleCode === RoleCode.PATIENT) {
-      where.status = { in: ['ACTIVE', 'VERIFIED', 'APPROVED'] };
+      where.status = { notIn: ['SUSPENDED', 'INACTIVE', 'REJECTED'] };
       where.facility = {
-        status: { in: ['ACTIVE', 'APPROVED', 'VERIFIED', 'OPERATIONAL'] },
+        status: { notIn: ['SUSPENDED', 'INACTIVE', 'REJECTED'] },
       };
     }
 
