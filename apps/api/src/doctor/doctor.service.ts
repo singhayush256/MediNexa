@@ -35,11 +35,11 @@ export class DoctorService {
     if (filters.departmentId) where.departmentId = filters.departmentId;
     if (filters.specialtyId) where.specialtyId = filters.specialtyId;
 
-    // Public patient doctor discovery: only surface active doctors in active/approved hospitals
+    // Public patient doctor discovery: only surface active/verified doctors in active/approved hospitals
     if (!roleCode || roleCode === RoleCode.PATIENT) {
-      where.status = 'ACTIVE';
+      where.status = { in: ['ACTIVE', 'VERIFIED', 'APPROVED'] };
       where.facility = {
-        status: { in: ['ACTIVE', 'APPROVED'] },
+        status: { in: ['ACTIVE', 'APPROVED', 'VERIFIED', 'OPERATIONAL'] },
       };
     }
 

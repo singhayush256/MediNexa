@@ -30,9 +30,11 @@ export class PublicService {
    * Sanitizes doctor profile for public consumption. Strips sensitive user data.
    */
   private sanitizeDoctor(doc: any) {
+    const rawName = `${doc.user?.firstName || ''} ${doc.user?.lastName || ''}`.trim();
+    const displayName = rawName.toLowerCase().startsWith('dr.') ? rawName : `Dr. ${rawName}`;
     return {
       id: doc.id,
-      name: `Dr. ${doc.user?.firstName || ''} ${doc.user?.lastName || ''}`.trim(),
+      name: displayName,
       firstName: doc.user?.firstName,
       lastName: doc.user?.lastName,
       specialty: doc.specialty?.name || 'General Medicine',
@@ -57,8 +59,8 @@ export class PublicService {
 
   async getPublicDoctors(query: PublicDoctorQueryDto) {
     const where: any = {
-      status: 'ACTIVE',
-      facility: { status: 'ACTIVE' },
+      status: { in: ['ACTIVE', 'VERIFIED', 'APPROVED'] },
+      facility: { status: { in: ['ACTIVE', 'APPROVED', 'VERIFIED', 'OPERATIONAL'] } },
     };
     if (query.specialtyId) where.specialtyId = query.specialtyId;
     if (query.facilityId) where.facilityId = query.facilityId;

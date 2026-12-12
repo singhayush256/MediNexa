@@ -129,25 +129,23 @@ export default function PatientAppointmentsPage() {
 
   // 1. Fetch Patient Appointments
   const fetchAppointments = async () => {
+    setLoading(true);
     const token =
       typeof window !== 'undefined'
         ? localStorage.getItem('medinexa_token') ||
           localStorage.getItem('token') ||
           (typeof document !== 'undefined' ? document.cookie.match(/medinexa_token=([^;]+)/)?.[1] : null)
         : null;
-    if (!token) {
-      setLoading(false);
-      return;
-    }
+    const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
     try {
       let fetchedList: any[] = [];
 
-      // 1. Primary: fetch from /patient-portal/appointments
+      // 1. Primary: fetch from /patient-portal/appointments (supports HttpOnly cookies + Bearer token)
       try {
         const res = await fetchWithTimeout(
           `${apiUrl}/patient-portal/appointments`,
-          { headers: { Authorization: `Bearer ${token}` } },
+          { headers: authHeaders, credentials: 'include' },
           25000,
         );
         if (res.ok) {
@@ -165,7 +163,7 @@ export default function PatientAppointmentsPage() {
         try {
           const resAll = await fetchWithTimeout(
             `${apiUrl}/appointments`,
-            { headers: { Authorization: `Bearer ${token}` } },
+            { headers: authHeaders, credentials: 'include' },
             20000,
           );
           if (resAll.ok) {
@@ -204,30 +202,71 @@ export default function PatientAppointmentsPage() {
     }
   };
 
-  // 2. Fetch Live Doctors
+  // 2. Fetch Live Doctors (supports authenticated /doctors + public /public/doctors fallback)
   const fetchDoctors = async () => {
     setLoadingDoctors(true);
+    const token =
+      typeof window !== 'undefined'
+        ? localStorage.getItem('medinexa_token') ||
+          localStorage.getItem('token') ||
+          (typeof document !== 'undefined' ? document.cookie.match(/medinexa_token=([^;]+)/)?.[1] : null)
+        : null;
+    const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+
     try {
-      const res = await fetch(`${apiUrl}/doctors`);
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data)) {
-          const mapped: DoctorInfo[] = data.map((d: any) => ({
-            id: d.id,
-            name: d.user ? `Dr. ${d.user.firstName} ${d.user.lastName}` : 'Dr. Attending Physician',
-            qualification: d.licenseNumber ? `MCI Reg: ${d.licenseNumber} • MD/MS` : 'MBBS, MD',
-            specialty: d.specialty?.name || d.department?.name || 'General Medicine',
-            departmentName: d.department?.name || 'OPD Medicine',
-            facilityName: d.facility?.name || 'MediNexa Hospital',
-            experience: '12+ Years Clinical Experience',
-            rating: 4.9,
-            reviewsCount: 145,
-            consultationFee: '₹800',
-            about: `Senior consulting specialist in ${d.specialty?.name || 'General Medicine'} with extensive outpatient and inpatient care expertise.`,
-          }));
-          setDoctors(mapped);
+      let rawDoctors: any[] = [];
+      try {
+        const res = await fetchWithTimeout(
+          `${apiUrl}/doctors`,
+          { headers: authHeaders, credentials: 'include' },
+          30000,
+        );
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data)) rawDoctors = data;
+        }
+      } catch (err) {
+        console.warn('Primary /doctors fetch failed:', err);
+      }
+
+      if (rawDoctors.length === 0) {
+        try {
+          const pubRes = await fetchWithTimeout(`${apiUrl}/public/doctors`, {}, 30000);
+          if (pubRes.ok) {
+            const pubData = await pubRes.json();
+            if (Array.isArray(pubData)) rawDoctors = pubData;
+          }
+        } catch (err) {
+          console.warn('Fallback /public/doctors fetch failed:', err);
         }
       }
+
+      const mapped: DoctorInfo[] = rawDoctors.map((d: any) => {
+        const rawName = d.name
+          ? String(d.name).trim()
+          : d.user
+          ? `${d.user.firstName || ''} ${d.user.lastName || ''}`.trim()
+          : 'Attending Physician';
+        const formattedName = rawName.toLowerCase().startsWith('dr.') ? rawName : `Dr. ${rawName}`;
+        const specName = typeof d.specialty === 'string' ? d.specialty : d.specialty?.name || d.department?.name || 'General Medicine';
+        const feeVal = d.consultationFee ?? d.fee;
+        return {
+          id: d.id,
+          name: formattedName,
+          qualification: d.qualification || (d.licenseNumber ? `MCI Reg: ${d.licenseNumber} • MD/MS` : 'MBBS, MD'),
+          specialty: specName,
+          departmentName: d.departmentName || d.department?.name || 'OPD Medicine',
+          facilityName: d.facilityName || d.facility?.name || 'MediNexa Hospital',
+          experience: d.experienceYears ? `${d.experienceYears}+ Years Clinical Experience` : '12+ Years Clinical Experience',
+          rating: 4.9,
+          reviewsCount: 145,
+          consultationFee: typeof feeVal === 'number' ? `₹${feeVal}` : feeVal || '₹800',
+          about:
+            d.bio ||
+            `Senior consulting specialist in ${specName} with extensive outpatient and inpatient care expertise.`,
+        };
+      });
+      setDoctors(mapped);
     } catch (e) {
       console.error('Failed to load doctors list:', e);
     } finally {
@@ -731,13 +770,13 @@ export default function PatientAppointmentsPage() {
   // Split appointments: Upcoming vs History
   const upcomingAppointments = useMemo(() => {
     return appointments.filter((a) =>
-      ['REQUESTED', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS'].includes(a.status),
+      ['PENDING_PAYMENT', 'REQUESTED', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS'].includes(a.status),
     );
   }, [appointments]);
 
   const historyAppointments = useMemo(() => {
     return appointments.filter((a) =>
-      ['COMPLETED', 'CANCELLED', 'RESCHEDULED', 'NO_SHOW'].includes(a.status),
+      ['COMPLETED', 'CANCELLED', 'RESCHEDULED', 'NO_SHOW', 'REFUND_PENDING', 'REFUNDED'].includes(a.status),
     );
   }, [appointments]);
 
@@ -892,10 +931,10 @@ export default function PatientAppointmentsPage() {
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {upcomingAppointments.map((appt) => {
-                      const docName =
-                        appt.doctor?.user
-                          ? `Dr. ${appt.doctor.user.firstName} ${appt.doctor.user.lastName}`
-                          : appt.doctorName || 'Dr. Attending Physician';
+                      const rawDocName = appt.doctor?.user
+                        ? `${appt.doctor.user.firstName || ''} ${appt.doctor.user.lastName || ''}`.trim()
+                        : appt.doctorName || 'Attending Physician';
+                      const docName = rawDocName.toLowerCase().startsWith('dr.') ? rawDocName : `Dr. ${rawDocName}`;
                       const spec =
                         appt.doctor?.specialty?.name || appt.doctor?.department?.name || 'Specialist';
                       const dateStr = appt.appointmentDate
@@ -954,7 +993,11 @@ export default function PatientAppointmentsPage() {
                             </div>
                             <div className="flex items-center gap-1.5 text-[11px] text-teal-600 dark:text-teal-400 font-bold">
                               <MapPin className="w-3.5 h-3.5 text-teal-500" />
-                              <span>OPD Room 104 • Central Cardiology Wing</span>
+                              <span>
+                                {appt.type === 'VIDEO' || appt.type === 'TELEMEDICINE'
+                                  ? 'Video Consultation Room'
+                                  : appt.facility?.name || 'MediNexa Hospital'}
+                              </span>
                             </div>
                             {appt.reason && (
                               <p className="text-[11px] text-slate-500 dark:text-slate-400 italic pt-1 line-clamp-1">
@@ -993,10 +1036,10 @@ export default function PatientAppointmentsPage() {
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {historyAppointments.map((appt) => {
-                      const docName =
-                        appt.doctor?.user
-                          ? `Dr. ${appt.doctor.user.firstName} ${appt.doctor.user.lastName}`
-                          : appt.doctorName || 'Dr. Attending Physician';
+                      const rawDocName = appt.doctor?.user
+                        ? `${appt.doctor.user.firstName || ''} ${appt.doctor.user.lastName || ''}`.trim()
+                        : appt.doctorName || 'Attending Physician';
+                      const docName = rawDocName.toLowerCase().startsWith('dr.') ? rawDocName : `Dr. ${rawDocName}`;
                       const spec =
                         appt.doctor?.specialty?.name || appt.doctor?.department?.name || 'Specialist';
                       const dateStr = appt.appointmentDate
@@ -1099,7 +1142,9 @@ export default function PatientAppointmentsPage() {
             </div>
           ) : filteredDoctors.length === 0 ? (
             <div className="py-12 text-center text-xs text-slate-500">
-              No doctors found matching &ldquo;{searchQuery || selectedSpecialty}&rdquo;. Try another specialty or search term.
+              {searchQuery.trim() || selectedSpecialty !== 'ALL'
+                ? `No doctors found matching "${searchQuery || selectedSpecialty}". Try another specialty or search term.`
+                : 'No verified doctors are currently listed for this environment.'}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
