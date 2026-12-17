@@ -22,9 +22,17 @@ export class FieldEncryptionService {
   private readonly previousKey: Buffer | null;
 
   constructor(private readonly configService: ConfigService) {
-    const rawSecret = this.configService.get<string>('ENCRYPTION_KEY')?.trim();
+    const primarySecret = this.configService.get<string>('ENCRYPTION_KEY')?.trim();
+    const legacyDedicatedSecret = this.configService.get<string>('TOTP_ENCRYPTION_KEY')?.trim();
+    const rawSecret = primarySecret || legacyDedicatedSecret;
     const env = (process.env.NODE_ENV || 'development').toLowerCase();
     const isStrictEnv = env === 'production' || env === 'staging';
+
+    if (!primarySecret && legacyDedicatedSecret && isStrictEnv) {
+      this.logger.warn(
+        'ENCRYPTION_KEY is not set; using dedicated TOTP_ENCRYPTION_KEY until ENCRYPTION_KEY is provisioned.',
+      );
+    }
 
     if (isStrictEnv && (!rawSecret || rawSecret.length < 32)) {
       throw new Error(
