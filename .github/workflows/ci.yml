@@ -65,8 +65,7 @@ jobs:
   advisory-audit:
     runs-on: ubuntu-latest
     # Next.js 14.2.35 has a critical advisory whose only upstream fix is SemVerMajor (next@16.5.3).
-    # Keep audit visible here without blocking verified builds until the Next 16 migration is scheduled.
-    continue-on-error: true
+    # Keep audit visible as an advisory step without failing the commit status until Next 16 migration is scheduled.
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -81,4 +80,5 @@ jobs:
         run: npm ci
 
       - name: Dependency vulnerability audit (advisory)
+        continue-on-error: true
         run: npm audit --omit=dev --audit-level=critical
