@@ -228,7 +228,6 @@ export default function PatientBedBookingsHistoryPage() {
             >
               <Plus className="w-3.5 h-3.5" /> Book a Bed
             </Link>
-            <ThemeToggle />
           </div>
         </div>
       </header>

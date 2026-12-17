@@ -911,7 +911,6 @@ export default function PatientAppointmentsPage() {
             >
               <Bell className="w-4 h-4" />
             </Link>
-            <ThemeToggle />
           </div>
         </div>
       </header>

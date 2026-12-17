@@ -500,9 +500,7 @@ export default function PatientLabReportsPage() {
             </span>
           </div>
 
-          <div className="flex items-center gap-3">
-            <ThemeToggle />
-          </div>
+          <div className="flex items-center gap-3" />
         </div>
       </header>
 

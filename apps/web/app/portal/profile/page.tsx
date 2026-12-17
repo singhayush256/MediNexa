@@ -600,9 +600,7 @@ export default function PatientProfilePage() {
             </span>
           </div>
 
-          <div className="flex items-center gap-3">
-            <ThemeToggle />
-          </div>
+          <div className="flex items-center gap-3" />
         </div>
       </header>
 

@@ -1001,7 +1001,6 @@ export default function PatientMedicationRemindersPage() {
             >
               <Plus className="w-4 h-4" /> Add Reminder
             </button>
-            <ThemeToggle />
           </div>
         </div>
       </header>
