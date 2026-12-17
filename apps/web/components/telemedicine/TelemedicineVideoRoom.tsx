@@ -632,18 +632,21 @@ function WebRtcFallbackRoom({
           <span>{isCamOn ? 'Turn Camera Off' : 'Turn Camera On'}</span>
         </button>
 
-        {videoDevices.length > 1 && (
-          <button
-            type="button"
-            onClick={handleSwitchCamera}
-            title="Switch Camera"
-            aria-label="Switch Camera"
-            className="px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition"
-          >
-            <RefreshCw className="w-4 h-4" />
-            <span>Switch Camera</span>
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={handleSwitchCamera}
+          disabled={videoDevices.length < 2}
+          title={videoDevices.length < 2 ? 'Switch Camera (only 1 camera detected)' : 'Switch Camera'}
+          aria-label="Switch Camera"
+          className={`px-4 py-3 rounded-xl font-bold text-xs flex items-center gap-1.5 transition ${
+            videoDevices.length < 2
+              ? 'bg-slate-800/50 text-slate-400 cursor-not-allowed border border-slate-700/60'
+              : 'bg-slate-800 hover:bg-slate-700 text-white cursor-pointer'
+          }`}
+        >
+          <RefreshCw className="w-4 h-4" />
+          <span>Switch Camera</span>
+        </button>
 
         {onEndCall && (
           <button

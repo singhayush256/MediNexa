@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api-client';
 import Patient360Drawer from '@/components/Patient360Drawer';
+import { TelemedicineVideoRoom } from '@/components/telemedicine/TelemedicineVideoRoom';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { MediNexaLogo } from '@/components/brand/MediNexaLogo';
 import {
@@ -338,6 +339,7 @@ export default function DoctorAppointmentsPage() {
   // Search & Filters in Appointments view
   const [searchFilter, setSearchFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState<'ALL' | 'IN_PERSON_OPD' | 'ONLINE_PORTAL' | 'TELEMEDICINE'>('ALL');
+  const [activeTelemedAppt, setActiveTelemedAppt] = useState<DoctorAppointmentItem | null>(null);
 
   // Emergency Walk-in Modal State
   const [showEmergencyModal, setShowEmergencyModal] = useState(false);
@@ -2083,13 +2085,29 @@ export default function DoctorAppointmentsPage() {
                         Launch an authorized two-way video room for confirmed, payment-verified consultations.
                       </p>
                     </div>
-                    <a
-                      href="/dashboard/telemedicine"
-                      className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition"
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const firstTele = appointments.find((a) => a.type === 'TELEMEDICINE' || (a.type as string) === 'VIDEO');
+                        if (firstTele) setActiveTelemedAppt(firstTele);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition cursor-pointer"
                     >
-                      Open Telemedicine Suite
-                    </a>
+                      {activeTelemedAppt ? 'Video Call Active' : 'Launch Next Video Call'}
+                    </button>
                   </div>
+
+                  {activeTelemedAppt && (
+                    <div className="pt-2 border-t border-slate-800">
+                      <TelemedicineVideoRoom
+                        sessionId={activeTelemedAppt.id}
+                        localRole="DOCTOR"
+                        localLabel={clinicSettings.doctorName || 'Doctor'}
+                        remoteLabel={activeTelemedAppt.patientName || 'Patient'}
+                        onEndCall={() => setActiveTelemedAppt(null)}
+                      />
+                    </div>
+                  )}
 
                   <div className="space-y-2.5">
                     {appointments.filter((a) => a.type === 'TELEMEDICINE' || (a.type as string) === 'VIDEO').length === 0 ? (
@@ -2108,16 +2126,17 @@ export default function DoctorAppointmentsPage() {
                             <div>
                               <div className="text-sm font-bold">{appt.patientName || 'Patient'}</div>
                               <div className="text-[11px] text-slate-400">
-                                {appt.startTime} • {appt.status}
+                                {appt.startTime} • {appt.status} • Virtual (Telemedicine)
                               </div>
                             </div>
                             <div className="flex items-center gap-2">
-                              <a
-                                href="/dashboard/telemedicine"
-                                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                              <button
+                                type="button"
+                                onClick={() => setActiveTelemedAppt(appt)}
+                                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
                               >
-                                Start Video Call
-                              </a>
+                                {activeTelemedAppt?.id === appt.id ? 'In Call' : 'Start Video Call'}
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => handleOpenCheckupModal(appt)}

@@ -7,6 +7,7 @@ import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { Button, Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui';
 import { TelemedicineVideoRoom } from '@/components/telemedicine/TelemedicineVideoRoom';
 import { getApiBaseUrl } from '@/lib/api-config';
+import { getCleanPatientSession, getDemoAppointmentsForSession } from '@/lib/demo-patients';
 
 interface TelemedSession {
   id: string;
@@ -39,12 +40,52 @@ export default function PatientTelemedicinePage() {
   const fetchMySessions = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
+    const session = getCleanPatientSession();
     const token =
       typeof window !== 'undefined'
         ? localStorage.getItem('medinexa_token') || localStorage.getItem('token')
         : null;
     const headers: Record<string, string> = {};
-    if (token) headers['Authorization'] = `Bearer ${token}`;
+    if (token && !token.startsWith('demo_patient_token_')) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+
+    const loadDemoSessions = () => {
+      let localAppts: any[] = [];
+      try {
+        const parsed = JSON.parse(localStorage.getItem('medinexa_local_appointments') || '[]');
+        if (Array.isArray(parsed)) localAppts = parsed;
+      } catch {}
+      const fallbackAppts = getDemoAppointmentsForSession(session);
+      const combined = [...localAppts, ...fallbackAppts].filter(
+        (a: any) =>
+          a.type === 'TELEMEDICINE' ||
+          a.type === 'VIDEO' ||
+          a.consultationMode === 'VIRTUAL' ||
+          a.notes?.toLowerCase().includes('telemedicine') ||
+          a.notes?.toLowerCase().includes('virtual'),
+      );
+      const seen = new Set<string>();
+      const mapped: TelemedSession[] = [];
+      for (const a of combined) {
+        if (!a.id || seen.has(a.id)) continue;
+        seen.add(a.id);
+        mapped.push({
+          id: a.id,
+          roomName: `ROOM-${String(a.appointmentNumber || a.id).slice(-6)}`,
+          status: a.status || 'CONFIRMED',
+          doctor: a.doctor || { user: { firstName: 'Rajesh', lastName: 'Singh' }, department: { name: 'Cardiology' } },
+          facility: a.facility || { name: 'MediNexa Telehealth' },
+          appointment: {
+            id: a.id,
+            appointmentNumber: a.appointmentNumber,
+            status: a.status || 'CONFIRMED',
+            invoices: [{ paymentStatus: 'PAID' }],
+          },
+        });
+      }
+      setSessions(mapped);
+    };
 
     try {
       const res = await fetch(`${apiUrl}/telemedicine/my-sessions`, {
@@ -52,13 +93,27 @@ export default function PatientTelemedicinePage() {
         headers,
       });
       if (!res.ok) {
+        if (session?.isDemo === true) {
+          loadDemoSessions();
+          return;
+        }
         const data = await res.json().catch(() => ({}));
         throw new Error(data.message || 'Unable to load telemedicine sessions.');
       }
       const data = await res.json();
-      setSessions(Array.isArray(data) ? data : []);
+      if (Array.isArray(data) && data.length > 0) {
+        setSessions(data);
+      } else if (session?.isDemo === true) {
+        loadDemoSessions();
+      } else {
+        setSessions([]);
+      }
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Unable to fetch telemedicine consultations.');
+      if (session?.isDemo === true) {
+        loadDemoSessions();
+      } else {
+        setErrorMsg(err?.message || 'Unable to fetch telemedicine consultations.');
+      }
     } finally {
       setLoading(false);
     }
@@ -68,20 +123,33 @@ export default function PatientTelemedicinePage() {
     fetchMySessions();
   }, [fetchMySessions]);
 
-  const handleJoinSession = async (session: TelemedSession) => {
+  const handleJoinSession = async (sessionObj: TelemedSession) => {
+    const cleanSession = getCleanPatientSession();
     const token =
       typeof window !== 'undefined'
         ? localStorage.getItem('medinexa_token') || localStorage.getItem('token')
         : null;
+
+    if (
+      cleanSession?.isDemo === true &&
+      (sessionObj.id.startsWith('demo-') || !token || token.startsWith('demo_patient_token_'))
+    ) {
+      setActiveJoinCreds({ livekitUrl: null, token: null });
+      setActiveSession(sessionObj);
+      return;
+    }
+
     const csrfMatch = typeof document !== 'undefined' ? document.cookie.match(/medinexa_csrf=([^;]+)/)?.[1] : null;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (token) headers['Authorization'] = `Bearer ${token}`;
+    if (token && !token.startsWith('demo_patient_token_')) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
     if (csrfMatch) headers['X-CSRF-Token'] = decodeURIComponent(csrfMatch);
 
     setJoining(true);
     setErrorMsg(null);
     try {
-      const res = await fetch(`${apiUrl}/telemedicine/session/${session.id}/join`, {
+      const res = await fetch(`${apiUrl}/telemedicine/session/${sessionObj.id}/join`, {
         method: 'POST',
         credentials: 'include',
         headers,
@@ -93,7 +161,7 @@ export default function PatientTelemedicinePage() {
       }
       const joinData = await res.json().catch(() => ({}));
       setActiveJoinCreds({ livekitUrl: joinData.livekitUrl || null, token: joinData.token || null });
-      setActiveSession(session);
+      setActiveSession(sessionObj);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Unable to join consultation room.');
     } finally {
