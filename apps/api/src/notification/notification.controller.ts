@@ -18,8 +18,16 @@ import { NotificationService } from './notification.service';
 import { WhatsAppNotificationService } from './whatsapp.service';
 import { EmailNotificationService } from './email.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 
 @Controller('notifications')
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@RequirePermissions(PERMISSIONS.NOTIFICATIONS_READ)
 export class NotificationController {
   constructor(
     private readonly notificationService: NotificationService,
@@ -28,11 +36,13 @@ export class NotificationController {
   ) {}
 
   // 1. WhatsApp Webhook & Direct Logs
+  @Roles(RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN)
   @Get('whatsapp/logs')
   async getWhatsAppLogs() {
     return this.whatsAppService.getLogs();
   }
 
+  @Roles(RoleCode.HOSPITAL_ADMIN, RoleCode.DOCTOR, RoleCode.NURSE, RoleCode.RECEPTIONIST, RoleCode.MEDINEXA_ADMIN)
   @Post('whatsapp/send')
   @HttpCode(HttpStatus.OK)
   async sendWhatsApp(@Body() body: any) {
@@ -65,6 +75,7 @@ export class NotificationController {
   }
 
   // 2. Email Direct Send endpoint
+  @Roles(RoleCode.HOSPITAL_ADMIN, RoleCode.DOCTOR, RoleCode.NURSE, RoleCode.RECEPTIONIST, RoleCode.MEDINEXA_ADMIN)
   @Post('email/send')
   @HttpCode(HttpStatus.OK)
   async sendEmail(@Body() body: any) {
@@ -95,6 +106,7 @@ export class NotificationController {
   }
 
   // 4. Admin Delivery Logs & Retries
+  @Roles(RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN)
   @UseGuards(JwtAuthGuard)
   @Get('admin/delivery-logs')
   async getDeliveryLogs(
@@ -113,6 +125,7 @@ export class NotificationController {
     });
   }
 
+  @Roles(RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN)
   @UseGuards(JwtAuthGuard)
   @Post('admin/retry/:id')
   async retryNotification(@Param('id') id: string) {

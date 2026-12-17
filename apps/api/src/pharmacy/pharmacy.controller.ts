@@ -11,12 +11,33 @@ import {
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RoleCode } from '@medinexa/types';
+import { Public } from '../auth/decorators/public.decorator';
+import { PERMISSIONS } from '@medinexa/validation';
 import { PharmacyService } from './pharmacy.service';
 import { CreateMedicationOrderDto } from './dto/create-medication-order.dto';
 import { DispenseMedicationDto } from './dto/dispense-medication.dto';
 import { InventoryAdjustmentDto } from './dto/inventory-adjustment.dto';
 
 @Controller('pharmacy')
+@UseGuards(RolesGuard, PermissionGuard)
+@Roles(
+  RoleCode.PHARMACY_STAFF,
+  RoleCode.PHARMACIST,
+  RoleCode.DOCTOR,
+  RoleCode.PATIENT,
+  RoleCode.HOSPITAL_ADMIN,
+  RoleCode.MEDINEXA_ADMIN,
+)
+@RequirePermissions(
+  PERMISSIONS.PHARMACY_DASHBOARD_READ,
+  PERMISSIONS.PHARMACY_PRESCRIPTIONS_READ,
+  PERMISSIONS.PATIENT_PRESCRIPTIONS_READ,
+)
 export class PharmacyController {
   constructor(private readonly pharmacyService: PharmacyService) {}
 
@@ -138,6 +159,7 @@ export class PharmacyController {
     return this.pharmacyService.getDrugs(req.user);
   }
 
+  @Public()
   @UseGuards(OptionalJwtAuthGuard)
   @Get('medications')
   async getMedications(@Req() req: any) {

@@ -1,6 +1,12 @@
 import { Controller, Get, Post, Patch, Body, Param, Query, UseGuards, Req } from '@nestjs/common';
 import { MonitoringService } from './monitoring.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 import { RegisterDeviceDto } from './dto/register-device.dto';
 import { VitalsStreamDto } from './dto/vitals-stream.dto';
 import { AcknowledgeAlertDto } from './dto/acknowledge-alert.dto';
@@ -8,7 +14,9 @@ import { UpdateDeviceStatusDto } from './dto/update-device-status.dto';
 import { DeviceStatus, DeviceType, AlertSeverity } from '@prisma/client';
 
 @Controller('monitoring')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@Roles(RoleCode.HOSPITAL_ADMIN, RoleCode.EXECUTIVE, RoleCode.DOCTOR, RoleCode.NURSE, RoleCode.MEDINEXA_ADMIN)
+@RequirePermissions(PERMISSIONS.MONITORING_READ)
 export class MonitoringController {
   constructor(private readonly monitoringService: MonitoringService) {}
 

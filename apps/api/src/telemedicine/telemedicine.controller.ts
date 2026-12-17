@@ -8,6 +8,12 @@ import {
   Req,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 import { TelemedicineService } from './telemedicine.service';
 import { CreateTelemedicineSessionDto } from './dto/create-telemedicine-session.dto';
 import { JoinSessionDto } from './dto/join-session.dto';
@@ -15,6 +21,9 @@ import { SendChatMessageDto } from './dto/send-chat-message.dto';
 import { UpdateSessionStatusDto } from './dto/update-session-status.dto';
 
 @Controller('telemedicine')
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@Roles(RoleCode.PATIENT, RoleCode.DOCTOR, RoleCode.HOSPITAL_ADMIN, RoleCode.EXECUTIVE, RoleCode.MEDINEXA_ADMIN)
+@RequirePermissions(PERMISSIONS.TELEMEDICINE_MANAGE, PERMISSIONS.PATIENT_APPOINTMENTS_READ)
 export class TelemedicineController {
   constructor(private readonly telemedicineService: TelemedicineService) {}
 

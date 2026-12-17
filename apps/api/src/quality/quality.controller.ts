@@ -1,5 +1,11 @@
 import { Controller, Get, Post, Patch, Body, Param, Query, UseGuards, Req } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 import { QualityService } from './quality.service';
 import { CreateIncidentDto } from './dto/create-incident.dto';
 import { CreateInfectionDto } from './dto/create-infection.dto';
@@ -9,6 +15,9 @@ import { CreateHandHygieneDto } from './dto/create-hand-hygiene.dto';
 import { CreateSafetyChecklistDto } from './dto/create-checklist.dto';
 
 @Controller('quality')
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@Roles(RoleCode.HOSPITAL_ADMIN, RoleCode.EXECUTIVE, RoleCode.MANAGER, RoleCode.DOCTOR, RoleCode.MEDINEXA_ADMIN)
+@RequirePermissions(PERMISSIONS.QUALITY_READ)
 export class QualityController {
   constructor(private readonly qualityService: QualityService) {}
 

@@ -12,6 +12,11 @@ import {
 } from '@nestjs/common';
 import { MedicationStatus } from '@prisma/client';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { PERMISSIONS } from '@medinexa/validation';
 import { NursingService } from './nursing.service';
 import { CreateNursingShiftDto } from './dto/create-nursing-shift.dto';
 import { CreateVitalsFlowsheetDto } from './dto/create-vitals-flowsheet.dto';
@@ -20,6 +25,9 @@ import { UpdateMarStatusDto } from './dto/update-mar-status.dto';
 import { RoleCode } from '@medinexa/types';
 
 @Controller('nursing')
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@Roles(RoleCode.NURSE, RoleCode.WARD_MANAGER, RoleCode.DOCTOR, RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN)
+@RequirePermissions(PERMISSIONS.NURSING_DASHBOARD_READ, PERMISSIONS.NURSING_MAR_WRITE)
 export class NursingController {
   constructor(private readonly nursingService: NursingService) {}
 

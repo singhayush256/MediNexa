@@ -1,5 +1,11 @@
 import { Controller, Get, Post, Patch, Body, Param, UseGuards, Req } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 import { OtService } from './ot.service';
 import { CreateOtRoomDto } from './dto/create-ot-room.dto';
 import { CreateSurgeryDto } from './dto/create-surgery.dto';
@@ -10,6 +16,9 @@ import { ImplantUsageDto } from './dto/implant-usage.dto';
 import { PostOpNoteDto } from './dto/post-op-note.dto';
 
 @Controller('ot')
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@Roles(RoleCode.DOCTOR, RoleCode.NURSE, RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN)
+@RequirePermissions(PERMISSIONS.OT_MANAGE)
 export class OtController {
   constructor(private readonly otService: OtService) {}
 

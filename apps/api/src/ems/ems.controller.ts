@@ -1,5 +1,11 @@
 import { Controller, Get, Post, Patch, Body, Param, Query, UseGuards, Req } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 import { EmsService } from './ems.service';
 import { CreateEmergencyCallDto } from './dto/create-call.dto';
 import { CreateEmergencyDispatchDto } from './dto/create-dispatch.dto';
@@ -8,6 +14,17 @@ import { CreateAmbulanceDto } from './dto/create-ambulance.dto';
 import { UpdateLocationDto } from './dto/update-location.dto';
 
 @Controller('ems')
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@Roles(
+  RoleCode.AMBULANCE_DRIVER,
+  RoleCode.EMS_OPERATOR,
+  RoleCode.EMERGENCY_STAFF,
+  RoleCode.DOCTOR,
+  RoleCode.NURSE,
+  RoleCode.HOSPITAL_ADMIN,
+  RoleCode.MEDINEXA_ADMIN,
+)
+@RequirePermissions(PERMISSIONS.EMS_READ)
 export class EmsController {
   constructor(private readonly emsService: EmsService) {}
 

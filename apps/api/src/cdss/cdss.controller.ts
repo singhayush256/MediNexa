@@ -1,6 +1,12 @@
 import { Controller, Get, Post, Patch, Body, Param, Query, UseGuards, Req } from '@nestjs/common';
 import { CdssService } from './cdss.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 import { CheckMedicationDto } from './dto/check-medication.dto';
 import { CreateAllergyDto } from './dto/create-allergy.dto';
 import { AcknowledgeAlertDto } from './dto/acknowledge-alert.dto';
@@ -8,7 +14,9 @@ import { OverrideAlertDto } from './dto/override-alert.dto';
 import { AlertSeverity } from '@prisma/client';
 
 @Controller('cdss')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@Roles(RoleCode.DOCTOR, RoleCode.NURSE, RoleCode.PHARMACY_STAFF, RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN)
+@RequirePermissions(PERMISSIONS.CLINICAL_CDSS_USE, PERMISSIONS.CLINICAL_RECORDS_READ)
 export class CdssController {
   constructor(private readonly cdssService: CdssService) {}
 

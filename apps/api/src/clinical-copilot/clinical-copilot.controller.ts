@@ -8,12 +8,21 @@ import {
   Ip,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 import { ClinicalCopilotService } from './clinical-copilot.service';
 import { GenerateSoapNoteDto } from './dto/generate-soap-note.dto';
 import { GenerateDischargeSummaryDto } from './dto/generate-discharge-summary.dto';
 import { RiskAnalysisDto } from './dto/risk-analysis.dto';
 
 @Controller('copilot')
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@Roles(RoleCode.DOCTOR, RoleCode.NURSE, RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN)
+@RequirePermissions(PERMISSIONS.CLINICAL_COPILOT_USE)
 export class ClinicalCopilotController {
   constructor(private readonly copilotService: ClinicalCopilotService) {}
 

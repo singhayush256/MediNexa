@@ -11,14 +11,32 @@ import {
 } from '@nestjs/common';
 import { TokenStatus } from '@prisma/client';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { Public } from '../auth/decorators/public.decorator';
+import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 import { OpdService } from './opd.service';
 import { CreateOpdTokenDto } from './dto/create-opd-token.dto';
 import { UpdateTokenStatusDto } from './dto/update-token-status.dto';
 
 @Controller('opd')
+@UseGuards(RolesGuard, PermissionGuard)
+@Roles(
+  RoleCode.RECEPTIONIST,
+  RoleCode.DOCTOR,
+  RoleCode.NURSE,
+  RoleCode.HOSPITAL_ADMIN,
+  RoleCode.EXECUTIVE,
+  RoleCode.MEDINEXA_ADMIN,
+)
+@RequirePermissions(PERMISSIONS.OPD_MANAGE)
 export class OpdController {
   constructor(private readonly opdService: OpdService) {}
 
+  @Public()
   @Get('live-board')
   async getLiveBoard(@Query('facilityId') facilityId?: string) {
     return this.opdService.getLiveBoard(facilityId);

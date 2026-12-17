@@ -1,5 +1,11 @@
 import { Controller, Get, Post, Patch, Delete, Body, Param, Query, UseGuards, Req } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 import { PatientPortalService } from './patient-portal.service';
 import { UpdatePatientProfileDto } from './dto/update-profile.dto';
 import { CreatePatientFeedbackDto } from './dto/create-feedback.dto';
@@ -8,7 +14,9 @@ import { CreateHealthGoalDto } from './dto/create-health-goal.dto';
 import { CreatePatientInsuranceDto, UpdatePatientInsuranceDto } from './dto/insurance.dto';
 import { ChangePasswordDto, AccountDeleteRequestDto } from './dto/change-password.dto';
 
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@Roles(RoleCode.PATIENT, RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN)
+@RequirePermissions(PERMISSIONS.PATIENT_PORTAL_READ)
 @Controller('patient-portal')
 export class PatientPortalController {
   constructor(private readonly patientPortalService: PatientPortalService) {}

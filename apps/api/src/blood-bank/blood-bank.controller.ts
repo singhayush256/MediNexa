@@ -1,6 +1,12 @@
 import { Controller, Get, Post, Body, Query, UseGuards, Req } from '@nestjs/common';
 import { BloodBankService } from './blood-bank.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 import { RegisterDonorDto } from './dto/register-donor.dto';
 import { RecordDonationDto } from './dto/record-donation.dto';
 import { CreateBloodRequestDto } from './dto/create-blood-request.dto';
@@ -10,7 +16,9 @@ import { RecordTransfusionDto } from './dto/transfusion.dto';
 import { BloodUnitStatus, BloodGroup, BloodComponent } from '@prisma/client';
 
 @Controller('blood-bank')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@Roles(RoleCode.LAB_STAFF, RoleCode.DOCTOR, RoleCode.HOSPITAL_ADMIN, RoleCode.EXECUTIVE, RoleCode.MEDINEXA_ADMIN)
+@RequirePermissions(PERMISSIONS.BLOOD_BANK_MANAGE)
 export class BloodBankController {
   constructor(private readonly bloodBankService: BloodBankService) {}
 

@@ -10,6 +10,12 @@ import {
   Req,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 import { IcuService } from './icu.service';
 import { CreateIcuAdmissionDto } from './dto/create-icu-admission.dto';
 import { RecordVitalsDto } from './dto/record-vitals.dto';
@@ -21,7 +27,9 @@ import { UpdateAdmissionStatusDto } from './dto/update-admission-status.dto';
 import { IcuPatientStatus } from '@prisma/client';
 
 @Controller('icu')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@Roles(RoleCode.DOCTOR, RoleCode.NURSE, RoleCode.WARD_MANAGER, RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN)
+@RequirePermissions(PERMISSIONS.ICU_MANAGE)
 export class IcuController {
   constructor(private readonly icuService: IcuService) {}
 

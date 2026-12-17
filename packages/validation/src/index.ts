@@ -26,6 +26,7 @@ export function normalizeRoleCode(role: string): string {
   if (r === 'HOSPITAL_OWNER') return 'EXECUTIVE';
   if (r === 'TRIAGE_NURSE') return 'EMERGENCY_STAFF';
   if (r === 'HR_MANAGER' || r === 'HR') return 'MANAGER';
+  if (r === 'INSURANCE_STAFF') return 'INSURANCE_COORDINATOR';
   if (r === 'MANAGER') return 'MANAGER';
   return r;
 }
@@ -364,6 +365,10 @@ export function normalizePersonId(id: string): string {
     .toUpperCase()
     .replace(/\s*-\s*/g, '-');
 }
+
+export * from './permissions/permission.constants';
+export * from './permissions/role-permissions';
+export * from './permissions/route-permissions';
 
 
 

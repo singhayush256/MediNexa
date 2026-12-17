@@ -18,6 +18,7 @@ import {
 import { MediNexaLogo } from '@/components/brand/MediNexaLogo';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { useAuthenticatedUser, logoutUser } from '@/lib/auth-session';
+import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 
 interface SuperAdminLayoutProps {
   children: React.ReactNode;
@@ -56,7 +57,11 @@ export default function SuperAdminLayout({ children }: SuperAdminLayoutProps) {
   ];
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#020617] text-slate-900 dark:text-slate-100 flex flex-col font-sans transition-colors duration-200">
+    <ProtectedRoute
+      allowedRoles={['MEDINEXA_ADMIN', 'SUPER_ADMIN']}
+      loadingMessage="Verifying Platform Super Admin Clearance..."
+    >
+      <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#020617] text-slate-900 dark:text-slate-100 flex flex-col font-sans transition-colors duration-200">
       {/* Top Header Bar */}
       <header className="h-16 border-b border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md sticky top-0 z-40 px-4 sm:px-6 flex items-center justify-between shadow-xs">
         <div className="flex items-center gap-4">
@@ -191,5 +196,6 @@ export default function SuperAdminLayout({ children }: SuperAdminLayoutProps) {
         </main>
       </div>
     </div>
+    </ProtectedRoute>
   );
 }

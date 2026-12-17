@@ -15,11 +15,32 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 import { AttachmentService } from './attachment.service';
 import { UploadAttachmentDto } from './dto/upload-attachment.dto';
 
 @Controller()
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@Roles(
+  RoleCode.PATIENT,
+  RoleCode.DOCTOR,
+  RoleCode.NURSE,
+  RoleCode.LAB_STAFF,
+  RoleCode.RADIOLOGIST,
+  RoleCode.RECEPTIONIST,
+  RoleCode.HOSPITAL_ADMIN,
+  RoleCode.MEDINEXA_ADMIN,
+)
+@RequirePermissions(
+  PERMISSIONS.PATIENT_RECORDS_READ,
+  PERMISSIONS.CLINICAL_RECORDS_READ,
+  PERMISSIONS.LAB_ORDER_READ,
+)
 export class AttachmentController {
   constructor(private readonly attachmentService: AttachmentService) {}
 

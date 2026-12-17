@@ -1,5 +1,11 @@
 import { Controller, Get, Post, Patch, Body, Param, Query, UseGuards, Req } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 import { RevenueCycleService } from './revenue-cycle.service';
 import { CreateInsuranceProviderDto } from './dto/create-provider.dto';
 import { CreatePatientPolicyDto } from './dto/create-policy.dto';
@@ -8,7 +14,15 @@ import { ApproveClaimDto } from './dto/approve-claim.dto';
 import { RejectClaimDto } from './dto/reject-claim.dto';
 import { ClaimPaymentDto } from './dto/claim-payment.dto';
 
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@Roles(
+  RoleCode.BILLING_STAFF,
+  RoleCode.INSURANCE_COORDINATOR,
+  RoleCode.HOSPITAL_ADMIN,
+  RoleCode.EXECUTIVE,
+  RoleCode.MEDINEXA_ADMIN,
+)
+@RequirePermissions(PERMISSIONS.INSURANCE_CLAIMS_MANAGE)
 @Controller('claims')
 export class ClaimsLegacyController {
   constructor(private readonly revenueCycleService: RevenueCycleService) {}

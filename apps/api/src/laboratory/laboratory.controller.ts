@@ -10,12 +10,21 @@ import {
   Req,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 import { LaboratoryService } from './laboratory.service';
 import { CreateLabOrderDto } from './dto/create-lab-order.dto';
 import { SampleCollectionDto } from './dto/sample-collection.dto';
 import { EnterResultDto } from './dto/enter-result.dto';
 
 @Controller('lab')
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@Roles(RoleCode.LAB_STAFF, RoleCode.DOCTOR, RoleCode.RADIOLOGIST, RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN)
+@RequirePermissions(PERMISSIONS.LAB_ORDER_READ)
 export class LaboratoryController {
   constructor(private readonly labService: LaboratoryService) {}
 

@@ -1,6 +1,12 @@
 import { Controller, Get, Post, Body, Param, Query, UseGuards, Req } from '@nestjs/common';
 import { AbdmService } from './abdm.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 import { LinkAbhaDto } from './dto/link-abha.dto';
 import { RequestConsentDto } from './dto/request-consent.dto';
 import { ApproveConsentDto } from './dto/approve-consent.dto';
@@ -10,7 +16,9 @@ import { ShareRecordsDto } from './dto/share-records.dto';
 import { AbdmConsentStatus } from '@prisma/client';
 
 @Controller('abdm')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@Roles(RoleCode.PATIENT, RoleCode.DOCTOR, RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN)
+@RequirePermissions(PERMISSIONS.ABDM_READ, PERMISSIONS.PATIENT_CONSENT_MANAGE)
 export class AbdmController {
   constructor(private readonly abdmService: AbdmService) {}
 

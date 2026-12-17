@@ -10,9 +10,27 @@ import {
 } from '@nestjs/common';
 import { PersonIdentityService } from './person-identity.service';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../../auth/guards/roles.guard';
+import { PermissionGuard } from '../../auth/guards/permission.guard';
+import { Roles } from '../../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../../auth/decorators/permissions.decorator';
 import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 
 @Controller('persons')
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@Roles(
+  RoleCode.PATIENT,
+  RoleCode.DOCTOR,
+  RoleCode.NURSE,
+  RoleCode.RECEPTIONIST,
+  RoleCode.LAB_STAFF,
+  RoleCode.PHARMACY_STAFF,
+  RoleCode.BILLING_STAFF,
+  RoleCode.HOSPITAL_ADMIN,
+  RoleCode.MEDINEXA_ADMIN,
+)
+@RequirePermissions(PERMISSIONS.PATIENT_PROFILE_READ, PERMISSIONS.DOCTOR_PATIENTS_READ)
 export class PersonIdentityController {
   constructor(private readonly personIdentityService: PersonIdentityService) {}
 

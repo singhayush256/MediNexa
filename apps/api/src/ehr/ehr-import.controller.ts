@@ -11,9 +11,18 @@ import {
 } from '@nestjs/common';
 import { EhrImportService } from './ehr-import.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 import { Response } from 'express';
 
 @Controller('ehr/import')
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@Roles(RoleCode.HOSPITAL_ADMIN, RoleCode.DOCTOR, RoleCode.MEDINEXA_ADMIN)
+@RequirePermissions(PERMISSIONS.EHR_IMPORT_MANAGE)
 export class EhrImportController {
   constructor(private readonly importService: EhrImportService) {}
 

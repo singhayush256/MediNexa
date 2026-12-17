@@ -10,6 +10,12 @@ import {
   Req,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 import { RadiologyService } from './radiology.service';
 import { CreateRadiologyOrderDto } from './dto/create-radiology-order.dto';
 import { ScheduleStudyDto } from './dto/schedule-study.dto';
@@ -19,7 +25,9 @@ import { VerifyReportDto } from './dto/verify-report.dto';
 import { RadiologyOrderStatus } from '@prisma/client';
 
 @Controller('radiology')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@Roles(RoleCode.RADIOLOGIST, RoleCode.DOCTOR, RoleCode.LAB_STAFF, RoleCode.HOSPITAL_ADMIN, RoleCode.MEDINEXA_ADMIN)
+@RequirePermissions(PERMISSIONS.RADIOLOGY_DASHBOARD_READ)
 export class RadiologyController {
   constructor(private readonly radiologyService: RadiologyService) {}
 

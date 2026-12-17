@@ -1,6 +1,7 @@
 import { Controller, Get, Req, UseGuards } from '@nestjs/common';
 import { PharmacyService } from './pharmacy.service';
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
+import { Public } from '../auth/decorators/public.decorator';
 
 /**
  * MedicationsController
@@ -13,6 +14,7 @@ import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
 export class MedicationsController {
   constructor(private readonly pharmacyService: PharmacyService) {}
 
+  @Public()
   @Get()
   @UseGuards(OptionalJwtAuthGuard)
   async getMedicationsCatalog(@Req() req: any) {

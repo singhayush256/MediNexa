@@ -10,10 +10,28 @@ import {
   Req,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionGuard } from '../auth/guards/permission.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RoleCode } from '@medinexa/types';
+import { PERMISSIONS } from '@medinexa/validation';
 import { SupportService, CreateSupportTicketDto, TicketMessageDto } from './support.service';
 
 @Controller('support')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionGuard)
+@Roles(
+  RoleCode.PATIENT,
+  RoleCode.DOCTOR,
+  RoleCode.NURSE,
+  RoleCode.RECEPTIONIST,
+  RoleCode.PHARMACY_STAFF,
+  RoleCode.LAB_STAFF,
+  RoleCode.BILLING_STAFF,
+  RoleCode.HOSPITAL_ADMIN,
+  RoleCode.MEDINEXA_ADMIN,
+)
+@RequirePermissions(PERMISSIONS.SUPPORT_MANAGE, PERMISSIONS.NOTIFICATIONS_READ)
 export class SupportController {
   constructor(private readonly supportService: SupportService) {}
 

@@ -55,6 +55,9 @@ jobs:
       - name: Check migration status & SQL safety
         run: test -d database/prisma/migrations
 
+      - name: Route & Permission Security Gate
+        run: node scripts/verify-route-security.mjs
+
       - name: Dependency vulnerability & secret scan
         run: |
           npm audit --omit=dev --audit-level=critical
