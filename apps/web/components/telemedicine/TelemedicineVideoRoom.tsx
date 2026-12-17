@@ -107,6 +107,16 @@ function WebRtcFallbackRoom({
   const [hasRemoteStream, setHasRemoteStream] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [retryCounter, setRetryCounter] = useState(0);
+  const videoStageRef = useRef<HTMLDivElement | null>(null);
+  const pipRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{ dragging: boolean; startX: number; startY: number; origX: number; origY: number }>({
+    dragging: false,
+    startX: 0,
+    startY: 0,
+    origX: 0,
+    origY: 0,
+  });
+  const [pipPos, setPipPos] = useState<{ x: number; y: number } | null>(null);
 
   const cleanupRtc = useCallback(() => {
     try {
@@ -158,16 +168,11 @@ function WebRtcFallbackRoom({
       setConnectionState('initializing');
       setDurationSeconds(0);
 
-      const token =
+      const rawToken =
         typeof window !== 'undefined'
           ? localStorage.getItem('medinexa_token') || localStorage.getItem('token')
           : null;
-
-      if (!token) {
-        setMediaError('Authentication required to connect to consultation room.');
-        setConnectionState('failed');
-        return;
-      }
+      const realJwt = rawToken && !rawToken.startsWith('demo_patient_token_') ? rawToken : null;
 
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
         setMediaError('Camera and microphone access requires a modern browser over HTTPS or localhost.');
@@ -179,7 +184,8 @@ function WebRtcFallbackRoom({
       let iceServers = getFallbackIceServers();
       try {
         const iceRes = await fetch(`${apiUrl}/telemedicine/ice-servers`, {
-          headers: { Authorization: `Bearer ${token}` },
+          credentials: 'include',
+          headers: realJwt ? { Authorization: `Bearer ${realJwt}` } : {},
         });
         if (iceRes.ok) {
           const iceData = await iceRes.json();
@@ -260,12 +266,32 @@ function WebRtcFallbackRoom({
       };
 
       const wsUrl = apiUrl.replace(/\/api\/v1$/, '');
+      const isDemoSession = !realJwt && (sessionId.startsWith('demo-') || Boolean(rawToken?.startsWith('demo_patient_token_')));
+
+      // Optional local BroadcastChannel relay for demo/same-browser testing alongside Socket.IO
+      let bc: BroadcastChannel | null = null;
+      try {
+        if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+          bc = new BroadcastChannel(`telemed_rtc_${sessionId}`);
+        }
+      } catch {}
+
       const socket = io(`${wsUrl}/events`, {
-        auth: { token },
+        auth: realJwt ? { token: realJwt } : {},
+        withCredentials: true,
         transports: ['websocket', 'polling'],
         reconnectionAttempts: 5,
       });
       socketRef.current = socket;
+
+      const emitSignal = (event: string, payload: Record<string, any>) => {
+        if (socket.connected) {
+          socket.emit(event, payload);
+        }
+        try {
+          bc?.postMessage({ event, senderRole: localRole, ...payload });
+        } catch {}
+      };
 
       const createAndSendOffer = async (iceRestart = false) => {
         if (pc.signalingState !== 'stable' && !iceRestart) return;
@@ -273,7 +299,7 @@ function WebRtcFallbackRoom({
           setConnectionState(iceRestart ? 'reconnecting' : 'connecting');
           const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
           await pc.setLocalDescription(offer);
-          socket.emit('telemed:offer', { sessionId, sdp: offer });
+          emitSignal('telemed:offer', { sessionId, sdp: offer });
         } catch {}
       };
 
@@ -294,7 +320,7 @@ function WebRtcFallbackRoom({
 
       pc.onicecandidate = (event) => {
         if (event.candidate) {
-          socket.emit('telemed:ice-candidate', {
+          emitSignal('telemed:ice-candidate', {
             sessionId,
             candidate: event.candidate.toJSON(),
           });
@@ -316,9 +342,51 @@ function WebRtcFallbackRoom({
       });
 
       socket.on('telemed:error', (payload: any) => {
+        if (isDemoSession) {
+          // Demo session falls back gracefully to waiting state + BroadcastChannel peer signaling
+          setConnectionState('waiting');
+          return;
+        }
         setMediaError(payload?.message || 'Unable to authorize video consultation room.');
         setConnectionState('failed');
       });
+
+      if (bc) {
+        setConnectionState((prev) => (prev === 'initializing' ? 'waiting' : prev));
+        bc.postMessage({ event: 'telemed:peer-joined', senderRole: localRole, sessionId });
+        bc.onmessage = async (ev) => {
+          const msg = ev.data;
+          if (!msg || msg.senderRole === localRole) return;
+          if (msg.event === 'telemed:peer-joined') {
+            if (localRole === 'DOCTOR') {
+              await createAndSendOffer(false);
+            }
+          } else if (msg.event === 'telemed:offer' && msg.sdp) {
+            try {
+              setConnectionState('connecting');
+              await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+              await flushPendingIce();
+              const answer = await pc.createAnswer();
+              await pc.setLocalDescription(answer);
+              bc?.postMessage({ event: 'telemed:answer', senderRole: localRole, sessionId, sdp: answer });
+            } catch {}
+          } else if (msg.event === 'telemed:answer' && msg.sdp) {
+            try {
+              await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+              await flushPendingIce();
+            } catch {}
+          } else if (msg.event === 'telemed:ice-candidate' && msg.candidate) {
+            if (pc.remoteDescription) {
+              await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+            } else {
+              pendingIceRef.current.push(msg.candidate);
+            }
+          } else if (msg.event === 'telemed:call-ended') {
+            cleanupRtc();
+            onEndCall?.();
+          }
+        };
+      }
 
       // Handles the case where Patient joined BEFORE Doctor
       socket.on('telemed:room-peers', async (payload: { peers?: Array<{ userId?: string; role?: string }> }) => {
@@ -483,7 +551,7 @@ function WebRtcFallbackRoom({
 
   return (
     <div ref={containerRef} className="space-y-4">
-      <div className="relative aspect-video rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden flex items-center justify-center">
+      <div ref={videoStageRef} className="relative aspect-video rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden flex items-center justify-center">
         <video
           ref={remoteVideoRef}
           autoPlay
@@ -566,8 +634,44 @@ function WebRtcFallbackRoom({
           {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
         </button>
 
-        {/* Local Camera Self-View */}
-        <div className="absolute bottom-4 right-4 w-36 sm:w-52 aspect-video rounded-xl bg-slate-800 border-2 border-slate-700 overflow-hidden shadow-xl flex items-center justify-center">
+        {/* Draggable Local Camera Self-View (drag anywhere inside video screen) */}
+        <div
+          ref={pipRef}
+          onPointerDown={(e) => {
+            if (!videoStageRef.current || !pipRef.current) return;
+            const stageRect = videoStageRef.current.getBoundingClientRect();
+            const pipRect = pipRef.current.getBoundingClientRect();
+            const currentX = pipPos ? pipPos.x : pipRect.left - stageRect.left;
+            const currentY = pipPos ? pipPos.y : pipRect.top - stageRect.top;
+            dragStateRef.current = {
+              dragging: true,
+              startX: e.clientX,
+              startY: e.clientY,
+              origX: currentX,
+              origY: currentY,
+            };
+            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            if (!dragStateRef.current.dragging || !videoStageRef.current || !pipRef.current) return;
+            const stageRect = videoStageRef.current.getBoundingClientRect();
+            const pipRect = pipRef.current.getBoundingClientRect();
+            const maxX = Math.max(0, stageRect.width - pipRect.width - 8);
+            const maxY = Math.max(0, stageRect.height - pipRect.height - 8);
+            const nextX = Math.min(Math.max(8, dragStateRef.current.origX + (e.clientX - dragStateRef.current.startX)), maxX);
+            const nextY = Math.min(Math.max(8, dragStateRef.current.origY + (e.clientY - dragStateRef.current.startY)), maxY);
+            setPipPos({ x: nextX, y: nextY });
+          }}
+          onPointerUp={() => {
+            dragStateRef.current.dragging = false;
+          }}
+          onPointerCancel={() => {
+            dragStateRef.current.dragging = false;
+          }}
+          style={pipPos ? { left: `${pipPos.x}px`, top: `${pipPos.y}px` } : undefined}
+          title="Drag anywhere on screen"
+          className={`absolute ${pipPos ? '' : 'bottom-4 right-4'} w-36 sm:w-52 aspect-video rounded-xl bg-slate-800 border-2 border-slate-700 overflow-hidden shadow-xl flex items-center justify-center cursor-grab active:cursor-grabbing touch-none select-none z-20`}
+        >
           <video
             ref={localVideoRef}
             autoPlay
