@@ -378,17 +378,25 @@ export default function PatientAppointmentsPage() {
     setBookingLoading(true);
     setBookingError(null);
 
+    const session = getCleanPatientSession();
     const token =
       typeof window !== 'undefined'
         ? localStorage.getItem('medinexa_token') ||
           localStorage.getItem('token') ||
           (typeof document !== 'undefined' ? document.cookie.match(/medinexa_token=([^;]+)/)?.[1] : null)
         : null;
+    const isDemoBooking =
+      session?.isDemo === true &&
+      (selectedDoctor.id.startsWith('demo-') || !token || token.startsWith('demo_patient_token_'));
 
-    if (!token) {
-      setBookingError('Authentication required: Please sign in as a patient to confirm this consultation booking.');
-      setBookingLoading(false);
-      return;
+    const csrfMatch =
+      typeof document !== 'undefined' ? document.cookie.match(/medinexa_csrf=([^;]+)/)?.[1] : null;
+    const realHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token && !token.startsWith('demo_patient_token_')) {
+      realHeaders['Authorization'] = `Bearer ${token}`;
+    }
+    if (csrfMatch) {
+      realHeaders['X-CSRF-Token'] = decodeURIComponent(csrfMatch);
     }
 
     try {
@@ -401,47 +409,56 @@ export default function PatientAppointmentsPage() {
         endMins -= 60;
       }
       const endTimeStr = `${String(endHours).padStart(2, '0')}:${String(endMins).padStart(2, '0')}`;
-      const apptType = isEmergency ? 'EMERGENCY' : isTelehealth ? 'VIDEO' : consultationType;
+      const apptType = isEmergency ? 'EMERGENCY' : isTelehealth ? 'TELEMEDICINE' : 'OPD';
       const emergencyTag = isEmergency ? ' [HIGH PRIORITY EMERGENCY OPD]' : '';
-      const fullNotes = `${isTelehealth ? 'Patient requested Telemedicine Video Consultation' : 'In-Person Hospital OPD Visit'}${emergencyTag}`;
+      const fullNotes = `${isTelehealth ? 'Virtual Appointment (Telemedicine Video Consultation)' : 'Physical Appointment (In-Person Hospital OPD Visit)'}${emergencyTag}`;
 
-      const res = await fetchWithTimeout(`${apiUrl}/appointments`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          doctorId: selectedDoctor.id,
+      let data: any = null;
+      if (isDemoBooking) {
+        data = {
+          id: `demo-appt-${Date.now()}`,
+          appointmentNumber: `${isEmergency ? 'APT-EMG' : 'APT'}-${Date.now().toString().slice(-6)}`,
+          status: 'CONFIRMED',
           appointmentDate: selectedDate,
           startTime: slotToUse,
           endTime: endTimeStr,
           type: apptType,
-          requirePayment: paymentOption === 'PAY_NOW',
-          reason: reason.trim() || (isEmergency ? 'Urgent Emergency Consultation' : 'General OPD Consultation'),
-          notes: fullNotes,
-        }),
-      }, 12000);
+        };
+      } else {
+        const res = await fetchWithTimeout(`${apiUrl}/appointments`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: realHeaders,
+          body: JSON.stringify({
+            doctorId: selectedDoctor.id,
+            appointmentDate: selectedDate,
+            startTime: slotToUse,
+            endTime: endTimeStr,
+            type: apptType,
+            requirePayment: paymentOption === 'PAY_NOW',
+            reason: reason.trim() || (isEmergency ? 'Urgent Emergency Consultation' : 'General OPD Consultation'),
+            notes: fullNotes,
+          }),
+        }, 12000);
 
-      if (!res.ok) {
-        const errPayload = await res.json().catch(() => ({}));
-        setBookingError(errPayload.message || 'Unable to book appointment slot. Please select another time.');
-        setBookingLoading(false);
-        return;
+        if (!res.ok) {
+          const errPayload = await res.json().catch(() => ({}));
+          setBookingError(errPayload.message || 'Unable to book appointment slot. Please select another time.');
+          setBookingLoading(false);
+          return;
+        }
+
+        data = await res.json();
       }
-
-      const data: any = await res.json();
       let finalApptStatus = data.status || 'CONFIRMED';
 
-      if (paymentOption === 'PAY_NOW' && data?.id && data?.patientId) {
+      if (!isDemoBooking && paymentOption === 'PAY_NOW' && data?.id && data?.patientId) {
         const payAmount = Number(selectedDoctor.consultationFee || (selectedDoctor as any).fee || 800);
         const payContext = isTelehealth ? 'CONSULTATION' : 'APPOINTMENT';
         const orderRes = await fetchWithTimeout(`${apiUrl}/payments/create-order`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
+          credentials: 'include',
+          headers: realHeaders,
           body: JSON.stringify({
             amount: payAmount,
             context: payContext,
@@ -464,10 +481,8 @@ export default function PatientAppointmentsPage() {
         const verifyOnBackend = async (verifyPayload: Record<string, any>) => {
           const vRes = await fetchWithTimeout(`${apiUrl}/payments/verify`, {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            },
+            credentials: 'include',
+            headers: realHeaders,
             body: JSON.stringify(verifyPayload),
           }, 12000);
           if (!vRes.ok) {
@@ -568,6 +583,7 @@ export default function PatientAppointmentsPage() {
       const prefix = isEmergency ? 'APT-EMG' : 'APT';
       const appointmentNumber = data.appointmentNumber || `${prefix}-${Date.now().toString().slice(-6)}`;
 
+      const currentOwner = session?.email || session?.patientId || null;
       const createdAppt = {
         id: data.id,
         appointmentNumber,
@@ -576,8 +592,14 @@ export default function PatientAppointmentsPage() {
         startTime: data.startTime || slotToUse,
         endTime: data.endTime || endTimeStr,
         type: apptType,
+        consultationMode: isTelehealth ? 'VIRTUAL' : 'PHYSICAL',
         reason: reason.trim() || (isEmergency ? 'Urgent Emergency Consultation' : 'General OPD Consultation'),
         notes: fullNotes,
+        patientName: session?.name || 'Registered Patient',
+        patientId: session?.patientId || data.patientId,
+        doctorId: selectedDoctor.id,
+        doctorName: selectedDoctor.name,
+        _ownerKey: currentOwner,
         doctor: data.doctor || {
           id: selectedDoctor.id,
           user: { firstName: selectedDoctor.name.replace(/^Dr\.\s*/, ''), lastName: '' },
@@ -591,13 +613,19 @@ export default function PatientAppointmentsPage() {
       // Optimistically add to appointments state right away
       setAppointments((prev) => [createdAppt, ...prev.filter((a: any) => a.id !== createdAppt.id)]);
 
-      // Save to localStorage for instant reload persistence
+      // Save to localStorage & broadcast immediately to Doctor Portal
       try {
         const localCached = JSON.parse(localStorage.getItem('medinexa_local_appointments') || '[]');
         localStorage.setItem(
           'medinexa_local_appointments',
           JSON.stringify([createdAppt, ...localCached.filter((a: any) => a.id !== createdAppt.id)]),
         );
+        window.dispatchEvent(new CustomEvent('medinexa:appointments:updated', { detail: createdAppt }));
+        if ('BroadcastChannel' in window) {
+          const bc = new BroadcastChannel('medinexa_appointments_sync');
+          bc.postMessage({ type: 'APPOINTMENT_BOOKED', appointment: createdAppt });
+          bc.close();
+        }
       } catch {}
 
       setBookingSuccessMsg(`Appointment ${createdAppt.appointmentNumber} confirmed & booked successfully!`);
@@ -1428,7 +1456,7 @@ export default function PatientAppointmentsPage() {
                           : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
                       }`}
                     >
-                      🏥 In-Person Visit
+                      🏥 Physical Appointment (In-Person)
                     </button>
                     <button
                       type="button"
@@ -1439,7 +1467,7 @@ export default function PatientAppointmentsPage() {
                           : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
                       }`}
                     >
-                      📹 Telemedicine
+                      📹 Virtual Appointment (Telemedicine)
                     </button>
                   </div>
                 </div>

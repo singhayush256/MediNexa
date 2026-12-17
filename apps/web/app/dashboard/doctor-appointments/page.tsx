@@ -460,51 +460,91 @@ export default function DoctorAppointmentsPage() {
     } catch {}
   };
 
-  // Sync external bookings from Patient Portal on mount
+  // Sync external & backend bookings for this Doctor in real time
   useEffect(() => {
-    try {
-      const patientBookings = JSON.parse(localStorage.getItem('medinexa_local_appointments') || '[]');
-      if (Array.isArray(patientBookings) && patientBookings.length > 0) {
+    const syncBookings = async () => {
+      let backendList: any[] = [];
+      try {
+        const res = await apiFetch<any[]>('/appointments');
+        if (res.ok && Array.isArray(res.data)) {
+          backendList = res.data;
+        }
+      } catch {}
+
+      let localBookings: any[] = [];
+      try {
+        const parsed = JSON.parse(localStorage.getItem('medinexa_local_appointments') || '[]');
+        if (Array.isArray(parsed)) localBookings = parsed;
+      } catch {}
+
+      const mergedIncoming = [...backendList, ...localBookings];
+      if (mergedIncoming.length > 0) {
         setAppointments((prev) => {
           const existingIds = new Set(prev.map((a) => a.id || a.appointmentNumber));
           const newEntries: DoctorAppointmentItem[] = [];
 
-          patientBookings.forEach((p: any) => {
+          mergedIncoming.forEach((p: any) => {
             const idKey = p.id || p.appointmentNumber;
-            if (!existingIds.has(idKey)) {
-              newEntries.push({
-                id: p.id || `appt-ext-${Date.now()}`,
-                tokenNumber: `Token #${prev.length + newEntries.length + 1}`,
-                queuePosition: prev.length + newEntries.length + 1,
-                appointmentNumber: p.appointmentNumber || `APT-${Date.now().toString().slice(-6)}`,
-                appointmentDate: p.appointmentDate || new Date().toISOString().split('T')[0],
-                startTime: p.startTime || '11:30 AM',
-                endTime: p.endTime || '11:50 AM',
-                type: p.notes?.includes('Telemedicine') ? 'TELEMEDICINE' : 'ONLINE_PORTAL',
-                status: 'WAITING',
-                isEmergency: false,
-                reason: p.reason || 'General Health Consultation',
-                patientId: p.patientId || `pat-${Date.now()}`,
-                patientName: p.patient?.user?.firstName
-                  ? `${p.patient.user.firstName} ${p.patient.user.lastName || ''}`.trim()
-                  : p.patientName || 'Online Registered Patient',
-                patientAge: 45,
-                patientGender: 'Adult',
-                patientPhone: p.patient?.user?.phone || '+91 8114240263',
-                vitals: { bp: '124/82 mmHg', spo2: 98, pulse: 74, temp: '98.4 °F' },
-              });
-              existingIds.add(idKey);
-            }
+            if (!idKey || existingIds.has(idKey)) return;
+
+            const isVirtual =
+              p.type === 'TELEMEDICINE' ||
+              p.type === 'VIDEO' ||
+              p.consultationMode === 'VIRTUAL' ||
+              p.notes?.toLowerCase().includes('telemedicine') ||
+              p.notes?.toLowerCase().includes('virtual');
+
+            newEntries.push({
+              id: p.id || `appt-ext-${Date.now()}`,
+              tokenNumber: p.queueTokenNumber ? `Token #${p.queueTokenNumber}` : `Token #${prev.length + newEntries.length + 1}`,
+              queuePosition: p.queueTokenNumber || prev.length + newEntries.length + 1,
+              appointmentNumber: p.appointmentNumber || `APT-${Date.now().toString().slice(-6)}`,
+              appointmentDate: p.appointmentDate || new Date().toISOString().split('T')[0],
+              startTime: p.startTime || '11:30 AM',
+              endTime: p.endTime || '11:50 AM',
+              type: isVirtual ? 'TELEMEDICINE' : 'IN_PERSON_OPD',
+              status: 'WAITING',
+              isEmergency: p.type === 'EMERGENCY',
+              reason: p.reason || 'General Health Consultation',
+              patientId: p.patientId || `pat-${Date.now()}`,
+              patientName: p.patient?.user?.firstName
+                ? `${p.patient.user.firstName} ${p.patient.user.lastName || ''}`.trim()
+                : p.patientName || 'Registered Patient',
+              patientAge: 35,
+              patientGender: 'Adult',
+              patientPhone: p.patient?.user?.phone || '+91 9000000000',
+              vitals: { bp: '124/82 mmHg', spo2: 98, pulse: 74, temp: '98.4 °F' },
+            });
+            existingIds.add(idKey);
           });
 
           if (newEntries.length > 0) {
-            const combined = [...prev, ...newEntries];
-            return autoNumberAppointments(combined);
+            return autoNumberAppointments([...newEntries, ...prev]);
           }
           return prev;
         });
       }
+    };
+
+    syncBookings();
+
+    const handleSyncEvent = () => syncBookings();
+    window.addEventListener('storage', handleSyncEvent);
+    window.addEventListener('medinexa:appointments:updated', handleSyncEvent);
+
+    let bc: BroadcastChannel | null = null;
+    try {
+      if ('BroadcastChannel' in window) {
+        bc = new BroadcastChannel('medinexa_appointments_sync');
+        bc.onmessage = () => syncBookings();
+      }
     } catch {}
+
+    return () => {
+      window.removeEventListener('storage', handleSyncEvent);
+      window.removeEventListener('medinexa:appointments:updated', handleSyncEvent);
+      if (bc) bc.close();
+    };
   }, [autoNumberAppointments]);
 
   // Handle Call Patient In (Status -> IN_PROGRESS)
@@ -1713,10 +1753,10 @@ export default function DoctorAppointmentsPage() {
                       {type === 'ALL'
                         ? 'All Channels'
                         : type === 'IN_PERSON_OPD'
-                        ? '🏥 In-Person OPD'
+                        ? '🏥 Physical (In-Person)'
                         : type === 'ONLINE_PORTAL'
                         ? '🌐 Online Portal'
-                        : '📹 Telemedicine'}
+                        : '📹 Virtual (Telemedicine)'}
                     </button>
                   ))}
                 </div>
@@ -1809,10 +1849,10 @@ export default function DoctorAppointmentsPage() {
                               }`}
                             >
                               {appt.type === 'IN_PERSON_OPD'
-                                ? '🏥 Hospital OPD'
+                                ? '🏥 Physical (In-Person)'
                                 : appt.type === 'ONLINE_PORTAL'
                                 ? '🌐 Online Portal'
-                                : '📹 Telemedicine'}
+                                : '📹 Virtual (Telemedicine)'}
                             </span>
                           </td>
 
