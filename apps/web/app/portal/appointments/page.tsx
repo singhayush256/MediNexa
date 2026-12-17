@@ -1369,7 +1369,7 @@ export default function PatientAppointmentsPage() {
                   </div>
 
                   {availableSlots.length > 0 ? (
-                    <div className="mt-1.5 grid grid-cols-4 gap-2 max-h-36 overflow-y-auto p-1">
+                    <div className="mt-1.5 grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-36 overflow-y-auto p-1">
                       {availableSlots.map((slot) => (
                         <button
                           key={slot}

@@ -654,7 +654,7 @@ export default function DashboardPage() {
                           <div className="text-[10px] text-slate-400">Consultations Finished</div>
                         </div>
                       </div>
-                      <div className="grid grid-cols-4 gap-1.5 text-center text-[10px] font-bold pt-2 border-t border-slate-100 dark:border-slate-800">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-center text-[10px] font-bold pt-2 border-t border-slate-100 dark:border-slate-800">
                         <div className="p-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-600">
                           <div>{adminMetrics?.livePanels?.appointments?.scheduled ?? 0}</div>
                           <div className="text-[8px] uppercase">Booked</div>

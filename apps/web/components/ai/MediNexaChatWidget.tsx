@@ -265,7 +265,7 @@ export function MediNexaChatWidget() {
 
       {/* Expanded Interactive Chat Modal Window */}
       {isOpen && (
-        <div className="flex flex-col w-[380px] sm:w-[440px] h-[600px] max-h-[85vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden transition-all duration-300 animate-in fade-in slide-in-from-bottom-5">
+        <div className="flex flex-col w-[calc(100vw-2rem)] sm:w-[420px] h-[min(600px,80dvh)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden transition-all duration-300 animate-in fade-in slide-in-from-bottom-5">
           {/* Header */}
           <div className="bg-gradient-to-r from-teal-600 via-blue-600 to-indigo-700 p-4 text-white flex items-center justify-between shadow-md">
             <div className="flex items-center gap-2.5">

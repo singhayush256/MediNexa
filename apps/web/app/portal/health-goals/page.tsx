@@ -136,7 +136,7 @@ export default function PatientHealthGoalsPage() {
   };
 
   return (
-    <div className="p-8 max-w-5xl mx-auto space-y-8 font-sans">
+    <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto space-y-8 font-sans">
       {feedback && (
         <div className="fixed top-5 right-5 z-50 px-4 py-3 rounded-2xl bg-teal-600 text-white text-xs font-bold shadow-2xl flex items-center gap-2 border border-teal-400/40">
           <span>{feedback}</span>

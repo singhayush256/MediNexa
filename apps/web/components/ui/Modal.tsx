@@ -56,11 +56,11 @@ export function Modal({
 
       {/* Modal Container */}
       <div
-        className={`relative w-full ${maxWidths[maxWidth]} bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-modal overflow-hidden z-10`}
+        className={`relative w-full ${maxWidths[maxWidth]} max-h-[92dvh] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl sm:rounded-3xl shadow-modal overflow-hidden z-10`}
       >
         {/* Header */}
         {(title || description) && (
-          <div className="flex items-start justify-between p-6 pb-4 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-start justify-between p-4 sm:p-6 pb-3 sm:pb-4 border-b border-slate-100 dark:border-slate-800 shrink-0">
             <div>
               {title && (
                 <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 tracking-tight">
@@ -84,7 +84,7 @@ export function Modal({
         )}
 
         {/* Content */}
-        <div className="p-6 max-h-[80vh] overflow-y-auto">{children}</div>
+        <div className="p-4 sm:p-6 flex-1 overflow-y-auto">{children}</div>
       </div>
     </div>
   );

@@ -1311,7 +1311,7 @@ export default function UnifiedLabDiagnosticsPage() {
                     <h3 className="text-xs font-extrabold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
                       Measured Parameters & Biomarkers
                     </h3>
-                    <div className="border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+                    <div className="border border-slate-200 dark:border-slate-800 rounded-2xl overflow-x-auto">
                       <table className="w-full text-left text-xs">
                         <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-500 text-[10px] uppercase font-bold">
                           <tr>

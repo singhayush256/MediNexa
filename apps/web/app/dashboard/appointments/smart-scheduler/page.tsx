@@ -307,7 +307,7 @@ export default function SmartAppointmentSchedulerPage() {
                           <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1.5">
                             Select Available Slot (Auto-Suggested):
                           </label>
-                          <div className="grid grid-cols-5 gap-1.5">
+                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-1.5">
                             {doc.availableSlots?.map((slot: any, sIdx: number) => (
                               <button
                                 key={sIdx}

@@ -234,6 +234,7 @@ export default function ReferralDashboardPage() {
         ) : referrals.length === 0 ? (
           <div className="p-8 text-center text-gray-500">No inter-hospital referrals recorded.</div>
         ) : (
+          <div className="overflow-x-auto">
           <table className="w-full text-left text-sm text-gray-600">
             <thead className="bg-gray-100 text-gray-700 uppercase font-semibold text-xs">
               <tr>
@@ -295,13 +296,14 @@ export default function ReferralDashboardPage() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </div>
 
       {/* Modal */}
       {showModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-xl">
+          <div className="bg-white rounded-xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-6 shadow-xl">
             <h3 className="text-xl font-bold text-gray-900 mb-4">Create Inter-Hospital Referral</h3>
             <form onSubmit={handleCreate} className="space-y-4">
               <div>

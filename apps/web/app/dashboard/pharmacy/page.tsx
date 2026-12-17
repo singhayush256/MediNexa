@@ -1270,6 +1270,7 @@ const DEMO_PHARMACY_ORDERS: MedicationOrderData[] = [
               ✓ All medicines currently meet or exceed safety buffer stock thresholds.
             </div>
           ) : (
+            <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 text-[10px] font-extrabold text-slate-500 uppercase bg-amber-50/50">
@@ -1303,6 +1304,7 @@ const DEMO_PHARMACY_ORDERS: MedicationOrderData[] = [
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </div>
       )}
@@ -1321,6 +1323,7 @@ const DEMO_PHARMACY_ORDERS: MedicationOrderData[] = [
               ✓ No near-expiry medication batches detected in current inventory.
             </div>
           ) : (
+            <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 text-[10px] font-extrabold text-slate-500 uppercase bg-red-50/50">
@@ -1361,6 +1364,7 @@ const DEMO_PHARMACY_ORDERS: MedicationOrderData[] = [
                 })}
               </tbody>
             </table>
+            </div>
           )}
         </div>
       )}
@@ -1382,6 +1386,7 @@ const DEMO_PHARMACY_ORDERS: MedicationOrderData[] = [
               No historical purchase orders recorded.
             </div>
           ) : (
+            <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 text-[10px] font-extrabold text-slate-500 uppercase bg-purple-50/50">
@@ -1411,6 +1416,7 @@ const DEMO_PHARMACY_ORDERS: MedicationOrderData[] = [
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </div>
       )}

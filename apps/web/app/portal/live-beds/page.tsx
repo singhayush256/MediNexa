@@ -744,7 +744,7 @@ export default function LiveBedAvailabilityPage() {
                   </div>
 
                   {/* Bed Numbers Summary */}
-                  <div className="grid grid-cols-4 gap-2 text-center p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/60 dark:border-slate-800/60 text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/60 dark:border-slate-800/60 text-xs">
                     <div>
                       <div className="text-[9px] font-bold text-slate-400 uppercase">Available</div>
                       <div className="font-extrabold text-emerald-600 dark:text-emerald-400 text-sm">

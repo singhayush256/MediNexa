@@ -129,6 +129,26 @@ export function PortalSidebar() {
     };
   }, []);
 
+  // Close mobile drawer automatically on route navigation
+  useEffect(() => {
+    setIsOpen(false);
+  }, [pathname]);
+
+  // Lock background scroll and allow Escape key to close mobile drawer
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isOpen]);
+
   const handleLogout = () => {
     logoutUser('/');
   };

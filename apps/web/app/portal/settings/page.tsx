@@ -713,7 +713,7 @@ export default function PatientSettingsPage() {
               <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-2">
                 Display Theme Experience
               </label>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {[
                   { id: 'light', label: 'Light Mode', icon: Sun, desc: 'High contrast clinical white' },
                   { id: 'dark', label: 'Dark Mode', icon: Moon, desc: 'Deep slate eye-comfort' },
