@@ -24,7 +24,11 @@ export class AttachmentController {
   constructor(private readonly attachmentService: AttachmentService) {}
 
   @Post('attachments/upload')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+    }),
+  )
   async uploadAttachment(
     @UploadedFile() file: any,
     @Body() dto: UploadAttachmentDto,

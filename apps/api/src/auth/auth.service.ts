@@ -1718,12 +1718,21 @@ export class AuthService {
   }
 
   /**
-   * 1-Click Demo Persona Switcher (Provides authentic instant JWT token for testing any of the 16 roles)
+   * 1-Click Demo Persona Switcher (Strictly non-production + DEMO_MODE=true + isolated demo accounts only)
    */
   async demoSwitch(roleCode?: string, email?: string) {
-    if (process.env.NODE_ENV === 'production') {
-      throw new ForbiddenException('Demo persona switching is strictly disabled in production environments.');
+    if (process.env.NODE_ENV === 'production' || process.env.DEMO_MODE !== 'true') {
+      throw new ForbiddenException('Demo persona switching is strictly disabled unless DEMO_MODE=true in non-production.');
     }
+
+    const ALLOWED_DEMO_EMAIL_DOMAINS = ['@medinexa.com', '@medinexa.health', '@patient.medinexa.health'];
+    if (email) {
+      const normalizedEmail = email.trim().toLowerCase();
+      if (!ALLOWED_DEMO_EMAIL_DOMAINS.some((dom) => normalizedEmail.endsWith(dom))) {
+        throw new ForbiddenException('Demo persona switching is restricted to isolated demo accounts only.');
+      }
+    }
+
     let whereClause: any = {};
     if (email) {
       whereClause.email = email.trim().toLowerCase();
@@ -1768,43 +1777,8 @@ export class AuthService {
       });
     }
 
-    // Fallback 2: If still not found, find any active user in DB and map the target role
     if (!user) {
-      const anyUser = await this.prisma.user.findFirst({
-        where: { status: UserStatus.ACTIVE },
-        include: {
-          role: true,
-          organization: true,
-          facility: true,
-        },
-      });
-
-      if (anyUser) {
-        const targetCode = roleCode ? normalizeRoleCode(roleCode) : 'HOSPITAL_ADMIN';
-        let targetRole = await this.prisma.role.findUnique({ where: { code: targetCode } });
-        if (!targetRole) {
-          try {
-            targetRole = await this.prisma.role.create({
-              data: {
-                code: targetCode,
-                name: targetCode.replace(/_/g, ' '),
-                description: `Demo Role for ${targetCode}`,
-              },
-            });
-          } catch {
-            targetRole = anyUser.role;
-          }
-        }
-        user = {
-          ...anyUser,
-          email: email || anyUser.email,
-          role: targetRole || anyUser.role,
-        };
-      }
-    }
-
-    if (!user) {
-      throw new NotFoundException(`Demo user not found for role/email: ${roleCode || email}`);
+      throw new NotFoundException(`Isolated demo user not found for role/email: ${roleCode || email}`);
     }
 
     // Determine target facility scope (Hospital A vs Hospital B vs Cross-Enterprise)

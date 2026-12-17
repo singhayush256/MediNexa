@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException, Logger } from '@nestjs/common';
+import { Injectable, UnauthorizedException, ServiceUnavailableException, Logger } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -27,8 +27,14 @@ export class RefreshTokenService {
     return crypto.createHash('sha256').update(token.trim()).digest('hex');
   }
 
+  private isStrictPersistenceEnv(): boolean {
+    const env = (process.env.NODE_ENV || '').toLowerCase();
+    return env === 'production' || env === 'staging';
+  }
+
   /**
    * Generates a new cryptographically strong refresh token and stores its hash.
+   * Fails closed in production/staging if persistent storage is unavailable.
    */
   async createRefreshToken(
     userId: string,
@@ -50,7 +56,11 @@ export class RefreshTokenService {
         expiresAt,
       );
     } catch (err: any) {
-      this.logger.debug?.(`Database refresh token insert fallback to memory: ${err?.message || err}`);
+      if (this.isStrictPersistenceEnv()) {
+        this.logger.error(`Persistent refresh token store unavailable: ${err?.message || err}`);
+        throw new ServiceUnavailableException('Session persistence unavailable.');
+      }
+      this.logger.debug?.(`Database refresh token insert fallback to memory (non-prod): ${err?.message || err}`);
       RefreshTokenService.memoryFallbackStore.set(tokenHash, {
         id: tokenId,
         userId,
@@ -78,6 +88,7 @@ export class RefreshTokenService {
 
     const tokenHash = this.hashToken(oldRefreshToken);
     let record: StoredRefreshToken | null = null;
+    let usingMemoryStore = false;
 
     try {
       const rows: any[] = await this.prisma.$queryRawUnsafe(
@@ -87,12 +98,21 @@ export class RefreshTokenService {
       if (rows && rows.length > 0) {
         record = rows[0];
       }
-    } catch {
+    } catch (err: any) {
+      if (this.isStrictPersistenceEnv()) {
+        this.logger.error(`Persistent refresh token lookup failed: ${err?.message || err}`);
+        throw new ServiceUnavailableException('Session persistence unavailable.');
+      }
+      usingMemoryStore = true;
       record = RefreshTokenService.memoryFallbackStore.get(tokenHash) || null;
     }
 
-    if (!record) {
-      record = RefreshTokenService.memoryFallbackStore.get(tokenHash) || null;
+    if (!record && !this.isStrictPersistenceEnv()) {
+      const memRec = RefreshTokenService.memoryFallbackStore.get(tokenHash) || null;
+      if (memRec) {
+        usingMemoryStore = true;
+        record = memRec;
+      }
     }
 
     if (!record) {
@@ -100,13 +120,10 @@ export class RefreshTokenService {
     }
 
     // --- REUSE DETECTION ---
-    // If token has already been revoked or replaced, an attacker is attempting a replay attack!
     if (record.isRevoked || record.replacedBy) {
       this.logger.error(
-        `🚨 [SECURITY ALERT] Refresh token reuse detected! Family: ${record.familyId}, User: ${record.userId}. Revoking entire token family to prevent account takeover.`,
+        `🚨 [SECURITY ALERT] Refresh token reuse detected! Family: ${record.familyId}, User: ${record.userId}. Revoking entire token family.`,
       );
-
-      // Invalidate all tokens belonging to this family
       await this.revokeFamily(record.familyId);
       throw new UnauthorizedException(
         'Security Alert: Compromised session detected. All active sessions have been terminated. Please sign in again.',
@@ -118,41 +135,72 @@ export class RefreshTokenService {
       throw new UnauthorizedException('Refresh token has expired. Please sign in again.');
     }
 
-    // --- ROTATION: Issue new token in the same family and revoke the old token ---
+    // --- ATOMIC ROTATION ---
     const rawNewToken = crypto.randomBytes(48).toString('hex');
     const newTokenHash = this.hashToken(rawNewToken);
     const newTokenId = crypto.randomUUID();
     const newExpiresAt = new Date(Date.now() + this.defaultExpiryDays * 24 * 60 * 60 * 1000);
 
-    try {
-      await this.prisma.$executeRawUnsafe(
-        'UPDATE "user_refresh_tokens" SET "is_revoked" = true, "replaced_by" = $1, "updated_at" = NOW() WHERE "id" = $2',
-        newTokenId,
-        record.id,
-      );
+    if (!usingMemoryStore) {
+      try {
+        const executeAtomicRotation = async (db: any) => {
+          const updatedCount: number = await db.$executeRawUnsafe(
+            'UPDATE "user_refresh_tokens" SET "is_revoked" = true, "replaced_by" = $1, "updated_at" = NOW() WHERE "id" = $2 AND "is_revoked" = false AND "replaced_by" IS NULL',
+            newTokenId,
+            record!.id,
+          );
+          if (!updatedCount || updatedCount < 1) {
+            throw new UnauthorizedException(
+              'Security Alert: Compromised session detected. Concurrent refresh replay blocked.',
+            );
+          }
+          await db.$executeRawUnsafe(
+            'INSERT INTO "user_refresh_tokens" ("id", "user_id", "token_hash", "family_id", "is_revoked", "expires_at", "created_at", "updated_at") VALUES ($1, $2, $3, $4, false, $5, NOW(), NOW())',
+            newTokenId,
+            record!.userId,
+            newTokenHash,
+            record!.familyId,
+            newExpiresAt,
+          );
+        };
 
-      await this.prisma.$executeRawUnsafe(
-        'INSERT INTO "user_refresh_tokens" ("id", "user_id", "token_hash", "family_id", "is_revoked", "expires_at", "created_at", "updated_at") VALUES ($1, $2, $3, $4, false, $5, NOW(), NOW())',
-        newTokenId,
-        record.userId,
-        newTokenHash,
-        record.familyId,
-        newExpiresAt,
-      );
-    } catch {
-      // Memory fallback sync
-      record.isRevoked = true;
-      record.replacedBy = newTokenId;
-      RefreshTokenService.memoryFallbackStore.set(newTokenHash, {
-        id: newTokenId,
-        userId: record.userId,
-        tokenHash: newTokenHash,
-        familyId: record.familyId,
-        isRevoked: false,
-        expiresAt: newExpiresAt,
-        createdAt: new Date(),
-      });
+        if (typeof (this.prisma as any).$transaction === 'function') {
+          await (this.prisma as any).$transaction(async (tx: any) => executeAtomicRotation(tx));
+        } else {
+          await executeAtomicRotation(this.prisma);
+        }
+        return { userId: record.userId, newRefreshToken: rawNewToken, familyId: record.familyId };
+      } catch (err: any) {
+        if (err instanceof UnauthorizedException) {
+          await this.revokeFamily(record.familyId);
+          throw err;
+        }
+        if (this.isStrictPersistenceEnv()) {
+          throw new ServiceUnavailableException('Session rotation failed.');
+        }
+        usingMemoryStore = true;
+      }
     }
+
+    // Non-production memory store atomic check-and-swap
+    const memCurrent = RefreshTokenService.memoryFallbackStore.get(tokenHash);
+    if (!memCurrent || memCurrent.isRevoked || memCurrent.replacedBy) {
+      await this.revokeFamily(record.familyId);
+      throw new UnauthorizedException(
+        'Security Alert: Compromised session detected. All active sessions have been terminated. Please sign in again.',
+      );
+    }
+    memCurrent.isRevoked = true;
+    memCurrent.replacedBy = newTokenId;
+    RefreshTokenService.memoryFallbackStore.set(newTokenHash, {
+      id: newTokenId,
+      userId: record.userId,
+      tokenHash: newTokenHash,
+      familyId: record.familyId,
+      isRevoked: false,
+      expiresAt: newExpiresAt,
+      createdAt: new Date(),
+    });
 
     return {
       userId: record.userId,

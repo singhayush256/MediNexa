@@ -61,12 +61,11 @@ export function isAllowedCorsOrigin(origin?: string): boolean {
     return true;
   }
 
-  // Explicit authorized deployment origins (HTTPS required in production; no arbitrary *.vercel.app wildcards)
+  // Explicit authorized MediNexa deployment origins (HTTPS required in production; no wildcard)
   const explicitTrustedDeployments = [
     'medinexa-medicalweb.vercel.app',
     'medinexa-duplicate.vercel.app',
     'medinexa-duplicate-jlszke2jb-singhayush256s-projects.vercel.app',
-    'medi-nexa-web-nu.vercel.app',
     'medinexa-web.vercel.app',
     'medinexa.vercel.app',
     'medinexa-staging-api.onrender.com',

@@ -77,25 +77,19 @@ export class SecurityAuditInterceptor implements NestInterceptor {
       method: req.method,
       statusCode,
       durationMs,
+      correlationId: req.headers['x-request-id'] || req.id || null,
+      resourceId: req.params?.id || req.params?.patientId || null,
       userAgent: req.headers['user-agent'] || 'unknown',
     };
 
     if (errorMessage) {
-      detailsObj.error = errorMessage;
+      detailsObj.error = String(errorMessage).slice(0, 200);
     }
 
-    if (req.body && typeof req.body === 'object') {
-      const sanitizedBody = { ...req.body };
-      delete sanitizedBody.password;
-      delete sanitizedBody.confirmPassword;
-      delete sanitizedBody.currentPassword;
-      delete sanitizedBody.token;
-      delete sanitizedBody.accessToken;
-      delete sanitizedBody.refreshToken;
-      delete sanitizedBody.secret;
-      delete sanitizedBody.cvv;
-      delete sanitizedBody.cardNumber;
-      detailsObj.body = sanitizedBody;
+    // Never log request body values (prevents PHI, clinical notes, prescriptions, or credential leakage).
+    // Record only top-level field key names for structural traceability.
+    if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
+      detailsObj.submittedFieldKeys = Object.keys(req.body).slice(0, 30);
     }
 
     // Write asynchronously to Prisma AuditEvent table without awaiting

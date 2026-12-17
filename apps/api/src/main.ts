@@ -108,8 +108,8 @@ async function bootstrap() {
       const timeMs = (diff[0] * 1e3 + diff[1] * 1e-6).toFixed(2);
       if (!res.headersSent) {
         res.setHeader('X-Response-Time', `${timeMs}ms`);
-        // Public static resources or public health endpoints
-        const isPublicStatic = req.url.startsWith('/public/') || req.url.startsWith('/uploads/') || req.url.endsWith('/health');
+        // Public static resources or public health endpoints (never publicly cache /uploads/ clinical files)
+        const isPublicStatic = req.url.startsWith('/public/') || req.url.endsWith('/health');
         if (isPublicStatic && req.method === 'GET') {
           res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
         } else {

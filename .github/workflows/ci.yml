@@ -57,5 +57,5 @@ jobs:
 
       - name: Dependency vulnerability & secret scan
         run: |
-          npm audit --omit=dev --audit-level=critical || true
+          npm audit --omit=dev --audit-level=critical
           ! git grep -nE "rzp_live_[A-Za-z0-9]{10,}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----" -- ':(exclude)*.spec.ts' ':(exclude)docs/'
