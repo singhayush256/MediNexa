@@ -102,7 +102,6 @@ const navSections = [
       },
       { name: 'Nearby Hospitals', href: '/portal/nearby-hospitals', icon: Building2 },
       { name: 'Lab Reports', href: '/portal/lab-reports', icon: FlaskConical },
-      { name: 'Telemedicine', href: '/portal/telemedicine', icon: Video },
       { name: 'Bed Reservations', href: '/portal/bed-bookings', icon: Activity },
       { name: 'AI Assistant', href: '/portal/ai-assistant', icon: Bot },
     ],

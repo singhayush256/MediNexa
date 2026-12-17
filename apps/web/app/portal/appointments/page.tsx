@@ -36,6 +36,7 @@ import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { Button, Card, CardHeader, CardTitle, CardDescription, CardContent, Modal } from '@/components/ui';
 import { getApiBaseUrl, fetchWithTimeout, warmUpBackend } from '@/lib/api-config';
 import { getCleanPatientSession, DEMO_SPECIALIST_DOCTORS, getDemoAppointmentsForSession } from '@/lib/demo-patients';
+import { TelemedicineVideoRoom } from '@/components/telemedicine/TelemedicineVideoRoom';
 
 interface DoctorInfo {
   id: string;
@@ -69,6 +70,8 @@ export default function PatientAppointmentsPage() {
   const [loading, setLoading] = useState(true);
   const [loadingDoctors, setLoadingDoctors] = useState(true);
   const [historyTab, setHistoryTab] = useState<'UPCOMING' | 'HISTORY'>('UPCOMING');
+  const [consultationModeFilter, setConsultationModeFilter] = useState<'ALL' | 'PHYSICAL' | 'VIRTUAL'>('ALL');
+  const [activeVideoAppt, setActiveVideoAppt] = useState<any | null>(null);
 
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
@@ -956,6 +959,28 @@ export default function PatientAppointmentsPage() {
             </div>
           </div>
 
+          {/* Physical vs Virtual (Telemedicine) Filter */}
+          <div className="flex flex-wrap items-center gap-2">
+            {([
+              { key: 'ALL', label: 'All Consultations' },
+              { key: 'PHYSICAL', label: '🏥 Physical (In-Person)' },
+              { key: 'VIRTUAL', label: '📹 Virtual (Telemedicine)' },
+            ] as const).map((mode) => (
+              <button
+                key={mode.key}
+                type="button"
+                onClick={() => setConsultationModeFilter(mode.key)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  consultationModeFilter === mode.key
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                {mode.label}
+              </button>
+            ))}
+          </div>
+
           {loading ? (
             <div className="py-8 text-center text-xs font-semibold text-slate-400">
               Loading your appointments...
@@ -974,7 +999,17 @@ export default function PatientAppointmentsPage() {
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {upcomingAppointments.map((appt) => {
+                    {upcomingAppointments
+                      .filter((appt) => {
+                        const isVirtual =
+                          appt.type === 'VIDEO' ||
+                          appt.type === 'TELEMEDICINE' ||
+                          appt.consultationMode === 'VIRTUAL';
+                        if (consultationModeFilter === 'VIRTUAL') return isVirtual;
+                        if (consultationModeFilter === 'PHYSICAL') return !isVirtual;
+                        return true;
+                      })
+                      .map((appt) => {
                       const rawDocName = appt.doctor?.user
                         ? `${appt.doctor.user.firstName || ''} ${appt.doctor.user.lastName || ''}`.trim()
                         : appt.doctorName || 'Attending Physician';
@@ -1050,8 +1085,18 @@ export default function PatientAppointmentsPage() {
                             )}
                           </div>
 
-                          {/* Action CTAs: Reschedule & Cancel */}
-                          <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex items-center gap-2">
+                          {/* Action CTAs: Join Video Call (Virtual), Reschedule & Cancel */}
+                          <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-2">
+                            {(appt.type === 'VIDEO' || appt.type === 'TELEMEDICINE' || appt.consultationMode === 'VIRTUAL') && (
+                              <button
+                                type="button"
+                                onClick={() => setActiveVideoAppt(appt)}
+                                className="w-full py-2 px-3 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+                              >
+                                <Video className="w-3.5 h-3.5" />
+                                <span>Join Video Call</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => handleOpenReschedule(appt)}
@@ -1750,6 +1795,46 @@ export default function PatientAppointmentsPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Integrated Telemedicine Video Consultation Room */}
+      {activeVideoAppt && (
+        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6">
+          <div className="w-full max-w-4xl max-h-[94dvh] overflow-y-auto rounded-3xl bg-slate-950 border border-slate-800 text-white p-4 sm:p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-sm sm:text-base font-bold">
+                  Virtual Video Consultation —{' '}
+                  {activeVideoAppt.doctor?.user
+                    ? `Dr. ${activeVideoAppt.doctor.user.firstName || ''} ${activeVideoAppt.doctor.user.lastName || ''}`.trim()
+                    : activeVideoAppt.doctorName || 'Attending Doctor'}
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  {activeVideoAppt.facility?.name || 'MediNexa Telehealth'} • {activeVideoAppt.appointmentNumber || activeVideoAppt.id}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveVideoAppt(null)}
+                className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 cursor-pointer"
+                aria-label="Close video call"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <TelemedicineVideoRoom
+              sessionId={activeVideoAppt.id}
+              localRole="PATIENT"
+              localLabel="You (Patient)"
+              remoteLabel={
+                activeVideoAppt.doctor?.user
+                  ? `Dr. ${activeVideoAppt.doctor.user.firstName || ''} ${activeVideoAppt.doctor.user.lastName || ''}`.trim()
+                  : activeVideoAppt.doctorName || 'Doctor'
+              }
+              onEndCall={() => setActiveVideoAppt(null)}
+            />
           </div>
         </div>
       )}
