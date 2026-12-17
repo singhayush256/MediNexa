@@ -145,14 +145,11 @@ export default function PatientProfilePage() {
   const fetchProfile = async () => {
     const s = getCleanPatientSession();
     const token = typeof window !== 'undefined' ? localStorage.getItem('medinexa_token') || localStorage.getItem('token') : null;
-
-    if (!token) {
-      setLoading(false);
-      return;
-    }
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
 
     try {
-      const r = await fetch(`${apiUrl}/patient-portal/profile`, { headers: { Authorization: `Bearer ${token}` } });
+      const r = await fetch(`${apiUrl}/patient-portal/profile`, { credentials: 'include', headers });
       if (r.ok) {
         const data = await r.json();
         setProfile(data);

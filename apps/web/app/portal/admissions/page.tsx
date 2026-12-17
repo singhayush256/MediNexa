@@ -30,14 +30,13 @@ export default function PatientAdmissionsPage() {
 
   const loadAdmissions = useCallback(async () => {
     const token = typeof window !== 'undefined' ? localStorage.getItem('medinexa_token') || localStorage.getItem('token') : null;
-    if (!token) {
-      setLoading(false);
-      return;
-    }
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
 
     try {
       const res = await fetch(`${apiUrl}/patient-portal/admissions`, {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        headers,
       });
       if (res.ok) {
         const data = await res.json();

@@ -234,26 +234,42 @@ export default function PatientPrescriptionsPage() {
         .then((r) => (r.ok ? r.json() : null))
         .then((apiData) => {
           if (Array.isArray(apiData) && apiData.length > 0) {
-            const mappedFromApi: any[] = apiData.map((rx: any) => {
-              const firstItem = Array.isArray(rx.items) && rx.items[0] ? rx.items[0] : {};
+            const mappedFromApi: any[] = [];
+            for (const rx of apiData) {
               const docUser = rx.doctor?.user;
               const docName = docUser
                 ? `Dr. ${docUser.firstName || ''} ${docUser.lastName || ''}`.trim()
-                : 'Attending Physician';
-              return {
-                id: rx.id,
-                medicineName: firstItem.medication?.name || firstItem.instructions || rx.prescriptionNumber || 'Prescribed Medication',
-                dosage: firstItem.dosage || 'As directed',
-                frequency: firstItem.frequency || 'Daily',
-                duration: firstItem.duration || '5 Days',
-                refillsLeft: 0,
-                prescribedBy: docName,
-                prescribedDate: rx.createdAt ? new Date(rx.createdAt).toLocaleDateString() : 'Recent',
-                status: rx.status === 'DISPENSED' ? 'DISPENSED' : 'PENDING',
-                isLabMedicine: false,
-                purchaseStatus: rx.status === 'DISPENSED' ? 'BOUGHT' : 'UNBOUGHT',
-              };
-            });
+                : rx.prescribedBy || 'Attending Physician';
+              const isDispensed =
+                rx.dispenseStatus === 'DISPENSED' ||
+                rx.status === 'DISPENSED' ||
+                (Array.isArray(rx.dispenses) && rx.dispenses.length > 0);
+              const items = Array.isArray(rx.items) && rx.items.length > 0 ? rx.items : [{}];
+              items.forEach((item: any, idx: number) => {
+                mappedFromApi.push({
+                  id: items.length > 1 ? `${rx.id}-${idx}` : rx.id,
+                  medicineName:
+                    item.medication?.brandName ||
+                    item.medication?.medicineName ||
+                    item.medication?.genericName ||
+                    item.medication?.name ||
+                    rx.drugName ||
+                    item.instructions ||
+                    rx.prescriptionNumber ||
+                    'Prescribed Medication',
+                  dosage: item.dosage || rx.dosage || 'As directed',
+                  frequency: item.frequency || rx.frequency || 'Daily',
+                  duration: item.duration || rx.duration || '5 Days',
+                  refillsLeft: item.refillsAllowed !== undefined ? Math.max(0, (item.refillsAllowed || 0) - (item.refillsUsed || 0)) : 0,
+                  prescribedBy: docName,
+                  facilityName: rx.facilityName || 'MediNexa Hospital',
+                  prescribedDate: rx.prescribedAt ? new Date(rx.prescribedAt).toLocaleDateString() : rx.createdAt ? new Date(rx.createdAt).toLocaleDateString() : 'Recent',
+                  status: isDispensed ? 'DISPENSED' : 'PENDING',
+                  isLabMedicine: false,
+                  purchaseStatus: isDispensed ? 'BOUGHT' : 'UNBOUGHT',
+                });
+              });
+            }
             setPrescriptions(mappedFromApi);
           }
         })

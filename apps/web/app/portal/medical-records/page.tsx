@@ -454,34 +454,35 @@ export default function PatientMedicalRecordsPage() {
       try {
         // 1. Fetch official longitudinal clinical timeline from Backend API
         let serverTimelineEvents: TimelineEvent[] = [];
-        if (token) {
-          try {
-            const tlRes = await fetch(`${apiUrl}/ehr/patients/me/clinical-timeline`, {
-              headers: { Authorization: `Bearer ${token}` },
-            });
-            if (tlRes.ok) {
-              const apiTimeline = await tlRes.json();
-              if (Array.isArray(apiTimeline) && apiTimeline.length > 0) {
-                serverTimelineEvents = apiTimeline.map((item: any) => ({
-                  id: `srv-${item.id}`,
-                  date: item.timestamp ? new Date(item.timestamp).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }) : 'Recent',
-                  type: item.itemType === 'LAB_ORDER' || item.itemType === 'LAB_RESULT' || item.itemType === 'RADIOLOGY' ? 'LAB' : item.itemType === 'PRESCRIPTION' || item.itemType === 'PHARMACY_DISPENSE' ? 'PRESCRIPTION' : item.itemType === 'ADMISSION' ? 'ADMISSION' : 'ENCOUNTER',
-                  title: item.title,
-                  doctorName: item.doctorName || item.staffName || 'Attending Physician',
-                  hospitalName: item.facilityName || 'MediNexa Super Specialty Hospital',
-                  facilityDepartment: item.departmentName || 'Clinical Services',
-                  summary: item.summary,
-                  badge: item.recordType || 'Clinician Verified Record',
-                  staffNotes: {
-                    doctorNotes: item.summary,
-                    nurseNotes: 'Longitudinal record entry verified.',
-                  },
-                }));
-              }
+        try {
+          const headers: Record<string, string> = {};
+          if (token) headers['Authorization'] = `Bearer ${token}`;
+          const tlRes = await fetch(`${apiUrl}/ehr/patients/me/clinical-timeline`, {
+            credentials: 'include',
+            headers,
+          });
+          if (tlRes.ok) {
+            const apiTimeline = await tlRes.json();
+            if (Array.isArray(apiTimeline) && apiTimeline.length > 0) {
+              serverTimelineEvents = apiTimeline.map((item: any) => ({
+                id: `srv-${item.id}`,
+                date: item.timestamp ? new Date(item.timestamp).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }) : 'Recent',
+                type: item.itemType === 'LAB_ORDER' || item.itemType === 'LAB_RESULT' || item.itemType === 'RADIOLOGY' ? 'LAB' : item.itemType === 'PRESCRIPTION' || item.itemType === 'PHARMACY_DISPENSE' ? 'PRESCRIPTION' : item.itemType === 'ADMISSION' ? 'ADMISSION' : 'ENCOUNTER',
+                title: item.title,
+                doctorName: item.doctorName || item.staffName || 'Attending Physician',
+                hospitalName: item.facilityName || 'MediNexa Super Specialty Hospital',
+                facilityDepartment: item.departmentName || 'Clinical Services',
+                summary: item.summary,
+                badge: item.recordType || 'Clinician Verified Record',
+                staffNotes: {
+                  doctorNotes: item.summary,
+                  nurseNotes: 'Longitudinal record entry verified.',
+                },
+              }));
             }
-          } catch (err) {
-            console.warn('Could not fetch server timeline:', err);
           }
+        } catch (err) {
+          console.warn('Could not fetch server timeline:', err);
         }
 
         // 2. Parse Completed Doctor Consultations from Local Synchronized Appointments
@@ -641,36 +642,37 @@ export default function PatientMedicalRecordsPage() {
           } catch {}
         }
 
-        // 7. Fetch documents from server API if token exists
+        // 7. Fetch documents from server API (supports both HttpOnly cookie & Bearer token)
         let apiDocEvents: TimelineEvent[] = [];
-        if (token) {
-          try {
-            const docRes = await fetch(`${apiUrl}/patient-portal/documents`, {
-              headers: { Authorization: `Bearer ${token}` },
-            });
-            if (docRes.ok) {
-              const apiDocs = await docRes.json();
-              if (Array.isArray(apiDocs) && apiDocs.length > 0) {
-                apiDocEvents = apiDocs.map((doc: any) => ({
-                  id: `doc-${doc.id}`,
-                  date: doc.createdAt ? new Date(doc.createdAt).toLocaleDateString() : 'Recent',
-                  type: 'ENCOUNTER' as const,
-                  title: doc.fileName || 'Patient Uploaded Medical Document',
-                  doctorName: doc.uploaderName || 'Self-Uploaded by Patient',
-                  hospitalName: doc.facilityName || 'MediNexa Clinical Repository',
-                  facilityDepartment: 'Patient Document Archive',
-                  summary: `Uploaded document (${(doc.fileSize / 1024).toFixed(1)} KB). Categorized under ${doc.category || 'General'}. Securely stored in encrypted EHR.`,
-                  badge: doc.isPatientUploaded ? 'Patient-Uploaded Document' : 'Clinician Verified Record',
-                  documentUrl: doc.publicUrl,
-                  staffNotes: {
-                    doctorNotes: 'Patient-submitted historical record. Distinct from clinician-verified diagnosis.',
-                    nurseNotes: 'Stored in patient longitudinal record.',
-                  },
-                }));
-              }
+        try {
+          const docHeaders: Record<string, string> = {};
+          if (token) docHeaders['Authorization'] = `Bearer ${token}`;
+          const docRes = await fetch(`${apiUrl}/patient-portal/documents`, {
+            credentials: 'include',
+            headers: docHeaders,
+          });
+          if (docRes.ok) {
+            const apiDocs = await docRes.json();
+            if (Array.isArray(apiDocs) && apiDocs.length > 0) {
+              apiDocEvents = apiDocs.map((doc: any) => ({
+                id: `doc-${doc.id}`,
+                date: doc.createdAt ? new Date(doc.createdAt).toLocaleDateString() : 'Recent',
+                type: 'ENCOUNTER' as const,
+                title: doc.fileName || 'Patient Uploaded Medical Document',
+                doctorName: doc.uploaderName || 'Self-Uploaded by Patient',
+                hospitalName: doc.facilityName || 'MediNexa Clinical Repository',
+                facilityDepartment: 'Patient Document Archive',
+                summary: `Uploaded document (${(doc.fileSize / 1024).toFixed(1)} KB). Categorized under ${doc.category || 'General'}. Securely stored in encrypted EHR.`,
+                badge: doc.isPatientUploaded ? 'Patient-Uploaded Document' : 'Clinician Verified Record',
+                documentUrl: doc.publicUrl,
+                staffNotes: {
+                  doctorNotes: 'Patient-submitted historical record. Distinct from clinician-verified diagnosis.',
+                  nurseNotes: 'Stored in patient longitudinal record.',
+                },
+              }));
             }
-          } catch {}
-        }
+          }
+        } catch {}
 
         // 8. Live vitals recorded by attending doctor or ward nurse
         let vitalsEvents: TimelineEvent[] = [];

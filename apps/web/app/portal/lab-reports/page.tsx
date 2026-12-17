@@ -23,6 +23,8 @@ import {
 } from 'lucide-react';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { Button, Card, CardHeader, CardTitle, CardDescription, CardContent, Modal } from '@/components/ui';
+import { getApiBaseUrl } from '@/lib/api-config';
+import { getCleanPatientSession } from '@/lib/demo-patients';
 
 interface LabResultItem {
   parameter: string;
@@ -208,65 +210,62 @@ export default function PatientLabReportsPage() {
 
     const localUnified = loadLocalUnified();
     const token = typeof window !== 'undefined' ? localStorage.getItem('medinexa_token') : null;
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api/v1';
+    const apiUrl = getApiBaseUrl();
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
 
-    if (token) {
-      fetch(`${apiUrl}/patient-portal/lab-reports`, { headers: { Authorization: `Bearer ${token}` } })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (Array.isArray(data) && data.length > 0) {
-            const mapped: LabReport[] = data.map((item: any) => {
-              const facName =
-                typeof item.facility === 'string'
-                  ? item.facility
-                  : item.facility?.name || 'MediNexa Diagnostic Laboratory';
-              const dateStr = item.createdAt
-                ? new Date(item.createdAt).toLocaleDateString()
-                : item.date || 'Recent';
-              const repTitle = item.title || item.testType || item.orderNumber || 'Laboratory Diagnostic Report';
-              const isImaging = /x-ray|mri|ct|ultrasound|rad/i.test(repTitle);
+    fetch(`${apiUrl}/patient-portal/lab-reports`, { credentials: 'include', headers })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (Array.isArray(data) && data.length > 0) {
+          const mapped: LabReport[] = data.map((item: any) => {
+            const facName =
+              typeof item.facility === 'string'
+                ? item.facility
+                : item.facility?.name || 'MediNexa Diagnostic Laboratory';
+            const dateStr = item.createdAt
+              ? new Date(item.createdAt).toLocaleDateString()
+              : item.date || 'Recent';
+            const repTitle = item.title || item.testType || item.orderNumber || 'Laboratory Diagnostic Report';
+            const isImaging = /x-ray|mri|ct|ultrasound|rad/i.test(repTitle);
 
-              const parsedResults: LabResultItem[] = Array.isArray(item.results)
-                ? item.results
-                : Array.isArray(item.testItems)
-                ? item.testItems.map((ti: any) => ({
-                    parameter: ti.testName || ti.parameter || 'Diagnostic Parameter',
-                    value: ti.resultValue || ti.value || 'Within Range',
-                    refRange: ti.referenceRange || ti.refRange || 'Standard Interval',
-                    status: (ti.status || 'NORMAL').toUpperCase(),
-                  }))
-                : [
-                    { parameter: 'Test Specimen Analysis', value: 'Completed', refRange: 'Verified', status: 'NORMAL' },
-                  ];
+            const parsedResults: LabResultItem[] = Array.isArray(item.results)
+              ? item.results
+              : Array.isArray(item.testItems)
+              ? item.testItems.map((ti: any) => ({
+                  parameter: ti.testName || ti.parameter || 'Diagnostic Parameter',
+                  value: ti.resultValue || ti.value || 'Within Range',
+                  refRange: ti.referenceRange || ti.refRange || 'Standard Interval',
+                  status: (ti.status || 'NORMAL').toUpperCase(),
+                }))
+              : [
+                  { parameter: 'Test Specimen Analysis', value: 'Completed', refRange: 'Verified', status: 'NORMAL' },
+                ];
 
-              return {
-                id: item.id || `rep-${Math.random()}`,
-                orderNumber: item.orderNumber || `LAB-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-                title: repTitle,
-                category: isImaging ? 'IMAGING' : 'BLOOD',
-                date: dateStr,
-                facility: facName,
-                status: item.status || 'VERIFIED',
-                pathologist: item.doctor?.user
-                  ? `Dr. ${item.doctor.user.firstName} ${item.doctor.user.lastName}`
-                  : 'Dr. Ayush Singh, MD (Chief Pathologist)',
-                summary: item.notes || item.summary || 'Laboratory report verified by accredited clinical pathologist.',
-                results: parsedResults,
-              };
-            });
-            setReports([...localUnified, ...mapped]);
-          } else {
-            setReports(localUnified);
-          }
-        })
-        .catch(() => {
+            return {
+              id: item.id || `rep-${Math.random()}`,
+              orderNumber: item.orderNumber || `LAB-2026-${Math.floor(1000 + Math.random() * 9000)}`,
+              title: repTitle,
+              category: isImaging ? 'IMAGING' : 'BLOOD',
+              date: dateStr,
+              facility: facName,
+              status: item.status || 'VERIFIED',
+              pathologist: item.doctor?.user
+                ? `Dr. ${item.doctor.user.firstName} ${item.doctor.user.lastName}`
+                : 'Clinical Pathologist',
+              summary: item.notes || item.summary || 'Laboratory report verified by accredited clinical pathologist.',
+              results: parsedResults,
+            };
+          });
+          setReports([...localUnified, ...mapped]);
+        } else {
           setReports(localUnified);
-        })
-        .finally(() => setLoading(false));
-    } else {
-      setReports(localUnified);
-      setLoading(false);
-    }
+        }
+      })
+      .catch(() => {
+        setReports(localUnified);
+      })
+      .finally(() => setLoading(false));
   }, []);
 
 
@@ -334,12 +333,13 @@ export default function PatientLabReportsPage() {
       doc.line(18, 46, 95, 46);
       doc.line(110, 46, 188, 46);
 
+      const sessionUser = getCleanPatientSession();
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
       doc.setTextColor(51, 65, 85);
-      doc.text('Patient Name: Arjun Nair', 18, 52);
-      doc.text('UHID / MRN: UHID-2026-100101', 18, 58);
-      doc.text('Age / Gender: 34 Y / Male', 18, 64);
+      doc.text(`Patient Name: ${sessionUser?.name || 'Registered Patient'}`, 18, 52);
+      doc.text(`Patient / UHID: ${sessionUser?.uhid || sessionUser?.patientId || 'Verified Account'}`, 18, 58);
+      doc.text(`Account Email: ${sessionUser?.email || 'Verified Portal User'}`, 18, 64);
 
       doc.text(`Order Number: ${r.orderNumber}`, 110, 52);
       doc.text(`Collection Date: ${r.date}`, 110, 58);

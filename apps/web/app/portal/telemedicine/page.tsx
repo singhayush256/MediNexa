@@ -43,16 +43,13 @@ export default function PatientTelemedicinePage() {
       typeof window !== 'undefined'
         ? localStorage.getItem('medinexa_token') || localStorage.getItem('token')
         : null;
-
-    if (!token) {
-      setErrorMsg('Please sign in to access your authorized telemedicine consultations.');
-      setLoading(false);
-      return;
-    }
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
 
     try {
       const res = await fetch(`${apiUrl}/telemedicine/my-sessions`, {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        headers,
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -76,20 +73,18 @@ export default function PatientTelemedicinePage() {
       typeof window !== 'undefined'
         ? localStorage.getItem('medinexa_token') || localStorage.getItem('token')
         : null;
-    if (!token) {
-      setErrorMsg('Authentication required to join consultation.');
-      return;
-    }
+    const csrfMatch = typeof document !== 'undefined' ? document.cookie.match(/medinexa_csrf=([^;]+)/)?.[1] : null;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    if (csrfMatch) headers['X-CSRF-Token'] = decodeURIComponent(csrfMatch);
 
     setJoining(true);
     setErrorMsg(null);
     try {
       const res = await fetch(`${apiUrl}/telemedicine/session/${session.id}/join`, {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
+        credentials: 'include',
+        headers,
         body: JSON.stringify({ deviceInfo: typeof navigator !== 'undefined' ? navigator.userAgent : 'Web Client' }),
       });
       if (!res.ok) {

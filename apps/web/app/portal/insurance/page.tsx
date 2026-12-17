@@ -107,16 +107,14 @@ export default function PatientPortalInsurancePage() {
     setError(null);
     const token = getAuthToken();
     const session = getCleanPatientSession();
-
-    if (!token) {
-      setLoading(false);
-      return;
-    }
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
 
     try {
       // 1. Fetch policies
       const polRes = await fetch(`${apiUrl}/patient-portal/insurance`, {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        headers,
       });
       if (polRes.ok) {
         const polData = await polRes.json();

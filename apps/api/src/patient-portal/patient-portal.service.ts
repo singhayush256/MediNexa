@@ -29,9 +29,15 @@ export class PatientPortalService {
       return user.patientProfile.id;
     }
 
-    // Look for existing profile linked to this user ID
+    // Look for existing profile linked to this user ID (or verified email for patient accounts)
     let profile = await this.prisma.patientProfile.findFirst({
-      where: { OR: [{ userId }, { id: userId }] },
+      where: {
+        OR: [
+          { userId },
+          { id: userId },
+          ...(user?.email ? [{ user: { email: user.email } }] : []),
+        ],
+      },
     });
 
     // If profile does not exist yet for this authenticated user, auto-provision it
@@ -640,12 +646,15 @@ export class PatientPortalService {
             department: true,
           },
         },
+        facility: { select: { id: true, name: true } },
         items: {
           include: {
             medication: true,
           },
         },
-        dispenses: true,
+        dispenses: {
+          orderBy: { dispensedAt: 'desc' },
+        },
       },
       orderBy: { prescribedAt: 'desc' },
     });
@@ -653,8 +662,10 @@ export class PatientPortalService {
     return prescriptions.map((p) => {
       const firstItem = p.items?.[0];
       const docName = p.doctor?.user ? `Dr. ${p.doctor.user.firstName} ${p.doctor.user.lastName}` : 'Attending Doctor';
+      const dispensesList = p.dispenses || [];
       return {
         ...p,
+        facilityName: p.facility?.name || 'MediNexa Hospital',
         drugName: firstItem?.medication?.brandName || firstItem?.medication?.medicineName || 'Prescribed Medicine',
         medicationName: firstItem?.medication?.genericName || firstItem?.medication?.brandName || 'Prescribed Medicine',
         genericName: firstItem?.medication?.genericName || '',
@@ -664,6 +675,9 @@ export class PatientPortalService {
         refillsLeft: firstItem ? Math.max(0, firstItem.refillsAllowed - firstItem.refillsUsed) : 0,
         prescribedBy: docName,
         prescribedDate: new Date(p.prescribedAt || p.createdAt).toLocaleDateString(),
+        dispensedCount: dispensesList.length,
+        dispenseStatus: dispensesList.length > 0 ? 'DISPENSED' : p.status,
+        lastDispensedAt: dispensesList[0]?.dispensedAt || null,
       };
     });
   }

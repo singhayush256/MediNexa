@@ -2,6 +2,8 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { getApiBaseUrl } from '@/lib/api-config';
+import { getCleanPatientSession } from '@/lib/demo-patients';
 
 const DEFAULT_GOALS = [
   {
@@ -31,8 +33,8 @@ const DEFAULT_GOALS = [
 ];
 
 export default function PatientHealthGoalsPage() {
-  const [goals, setGoals] = useState<any[]>(DEFAULT_GOALS);
-  const [loading, setLoading] = useState(false);
+  const [goals, setGoals] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [newGoalForm, setNewGoalForm] = useState({
     title: '',
@@ -41,11 +43,12 @@ export default function PatientHealthGoalsPage() {
     unit: 'steps',
   });
 
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api/v1';
+  const apiUrl = getApiBaseUrl();
 
   const loadData = () => {
-    let initialGoals = DEFAULT_GOALS;
-    if (typeof window !== 'undefined') {
+    const session = getCleanPatientSession();
+    let initialGoals: any[] = session?.isDemo === true ? DEFAULT_GOALS : [];
+    if (typeof window !== 'undefined' && session?.isDemo === true) {
       try {
         const stored = localStorage.getItem('medinexa_health_goals');
         if (stored) {
@@ -59,17 +62,22 @@ export default function PatientHealthGoalsPage() {
     setGoals(initialGoals);
 
     const token = typeof window !== 'undefined' ? localStorage.getItem('medinexa_token') : null;
-    if (!token) return;
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
 
-    fetch(`${apiUrl}/patient-portal/health-goals`, { headers: { Authorization: `Bearer ${token}` } })
+    fetch(`${apiUrl}/patient-portal/health-goals`, { credentials: 'include', headers })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (Array.isArray(data) && data.length > 0) {
-          setGoals(data);
-          try { localStorage.setItem('medinexa_health_goals', JSON.stringify(data)); } catch {}
+        if (Array.isArray(data)) {
+          if (data.length > 0) {
+            setGoals(data);
+          } else if (!session?.isDemo) {
+            setGoals([]);
+          }
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setLoading(false));
   };
 
   useEffect(() => {
@@ -108,23 +116,23 @@ export default function PatientHealthGoalsPage() {
     });
 
     const token = typeof window !== 'undefined' ? localStorage.getItem('medinexa_token') : null;
-    if (token) {
-      try {
-        await fetch(`${apiUrl}/patient-portal/health-goals`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            title: newGoal.title,
-            targetValue: newGoal.targetValue,
-            currentValue: newGoal.currentValue,
-            unit: newGoal.unit,
-          }),
-        });
-      } catch (err) {}
-    }
+    const csrfMatch = typeof document !== 'undefined' ? document.cookie.match(/medinexa_csrf=([^;]+)/)?.[1] : null;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    if (csrfMatch) headers['X-CSRF-Token'] = decodeURIComponent(csrfMatch);
+    try {
+      await fetch(`${apiUrl}/patient-portal/health-goals`, {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({
+          title: newGoal.title,
+          targetValue: newGoal.targetValue,
+          currentValue: newGoal.currentValue,
+          unit: newGoal.unit,
+        }),
+      });
+    } catch (err) {}
   };
 
   return (

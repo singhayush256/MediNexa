@@ -6,6 +6,8 @@ import { ArrowLeft, CreditCard, Shield, Download, CheckCircle2, Clock } from 'lu
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { Button, Card, CardHeader, CardTitle, CardDescription, CardContent, StatCard } from '@/components/ui';
 import { RazorpayCheckoutModal } from '@/components/payments/RazorpayCheckoutModal';
+import { getApiBaseUrl } from '@/lib/api-config';
+import { getCleanPatientSession } from '@/lib/demo-patients';
 
 export default function PatientBillingPage() {
   const [invoices, setInvoices] = useState<any[]>([]);
@@ -152,86 +154,63 @@ export default function PatientBillingPage() {
 
   useEffect(() => {
     const token = typeof window !== 'undefined' ? localStorage.getItem('medinexa_token') : null;
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api/v1';
+    const apiUrl = getApiBaseUrl();
+    const session = getCleanPatientSession();
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
 
-    if (token) {
-      fetch(`${apiUrl}/patient-portal/bills`, { headers: { Authorization: `Bearer ${token}` } })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (Array.isArray(data) && data.length > 0) {
-            const mapped = data.map((b: any) => ({
-              id: b.id,
-              invoiceNumber: b.invoiceNumber || `INV-${b.id?.slice(0, 6)}`,
-              date: new Date(b.createdAt || b.invoiceDate || Date.now()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
-              description: b.items?.[0]?.itemName || b.notes || 'Hospital Clinical Service',
-              total: typeof b.total === 'string' ? b.total : `₹${(b.totalAmount ?? 1500).toLocaleString('en-IN')}`,
-              insuranceCovered: typeof b.insuranceCovered === 'string' ? b.insuranceCovered : `₹${(b.amountPaid ?? b.paidAmount ?? 0).toLocaleString('en-IN')}`,
-              copayDue: typeof b.copayDue === 'string' ? b.copayDue : `₹${(b.balanceDue ?? b.balanceAmount ?? b.totalAmount ?? 1500).toLocaleString('en-IN')}`,
-              amountNumber: Number(b.amountNumber ?? b.balanceDue ?? b.balanceAmount ?? b.totalAmount ?? 1500),
-              status: (b.paymentStatus === 'PAID' || b.invoiceStatus === 'PAID' || b.status === 'PAID') ? 'PAID' : 'PAYMENT DUE',
-              payer: b.claims?.[0]?.insuranceProvider || b.payer || 'Direct / TPA Insurance',
-            }));
-            setInvoices(mapped);
-          } else {
-            setInvoices([
-              {
-                id: 'inv-1',
-                invoiceNumber: 'INV-2026-9041',
-                date: 'Aug 28, 2026',
-                description: 'Cardiology Specialist Encounter & Resting ECG',
-                total: '₹14,500.00',
-                insuranceCovered: '₹12,000.00',
-                copayDue: '₹2,500.00',
-                amountNumber: 2500,
-                status: 'PAID',
-                payer: 'Star Health & Allied Insurance',
-              },
-              {
-                id: 'inv-2',
-                invoiceNumber: 'INV-2026-8912',
-                date: 'Aug 24, 2026',
-                description: 'Comprehensive Metabolic Panel (CMP) & Lipid Profile',
-                total: '₹8,400.00',
-                insuranceCovered: '₹7,000.00',
-                copayDue: '₹1,400.00',
-                amountNumber: 1400,
-                status: 'PAYMENT DUE',
-                payer: 'HDFC ERGO Health Insurance',
-              },
-            ]);
-          }
-        })
-        .catch(() => {})
-        .finally(() => setLoading(false));
-    } else {
-      setInvoices([
-        {
-          id: 'inv-1',
-          invoiceNumber: 'INV-2026-9041',
-          date: 'Aug 28, 2026',
-          description: 'Cardiology Specialist Encounter & Resting ECG',
-          total: '₹14,500.00',
-          insuranceCovered: '₹12,000.00',
-          copayDue: '₹2,500.00',
-          amountNumber: 2500,
-          status: 'PAID',
-          payer: 'Star Health & Allied Insurance',
-        },
-        {
-          id: 'inv-2',
-          invoiceNumber: 'INV-2026-8912',
-          date: 'Aug 24, 2026',
-          description: 'Comprehensive Metabolic Panel (CMP) & Lipid Profile',
-          total: '₹8,400.00',
-          insuranceCovered: '₹7,000.00',
-          copayDue: '₹1,400.00',
-          amountNumber: 1400,
-          status: 'PAYMENT DUE',
-          payer: 'HDFC ERGO Health Insurance',
-        },
-      ]);
-      setLoading(false);
-    }
+    fetch(`${apiUrl}/patient-portal/bills`, { credentials: 'include', headers })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (Array.isArray(data) && data.length > 0) {
+          const mapped = data.map((b: any) => ({
+            id: b.id,
+            invoiceNumber: b.invoiceNumber || `INV-${b.id?.slice(0, 6)}`,
+            date: new Date(b.createdAt || b.invoiceDate || Date.now()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
+            description: b.items?.[0]?.itemName || b.notes || 'Hospital Clinical Service',
+            total: typeof b.total === 'string' ? b.total : `₹${(b.totalAmount ?? 0).toLocaleString('en-IN')}`,
+            insuranceCovered: typeof b.insuranceCovered === 'string' ? b.insuranceCovered : `₹${(b.amountPaid ?? b.paidAmount ?? 0).toLocaleString('en-IN')}`,
+            copayDue: typeof b.copayDue === 'string' ? b.copayDue : `₹${(b.balanceDue ?? b.balanceAmount ?? b.totalAmount ?? 0).toLocaleString('en-IN')}`,
+            amountNumber: Number(b.amountNumber ?? b.balanceDue ?? b.balanceAmount ?? b.totalAmount ?? 0),
+            status: (b.paymentStatus === 'PAID' || b.invoiceStatus === 'PAID' || b.status === 'PAID') ? 'PAID' : 'PAYMENT DUE',
+            payer: b.claims?.[0]?.insuranceProvider || b.payer || 'Direct / TPA Insurance',
+          }));
+          setInvoices(mapped);
+        } else if (session?.isDemo === true) {
+          setInvoices([
+            {
+              id: 'inv-1',
+              invoiceNumber: 'INV-2026-9041',
+              date: 'Aug 28, 2026',
+              description: 'Cardiology Specialist Encounter & Resting ECG',
+              total: '₹14,500.00',
+              insuranceCovered: '₹12,000.00',
+              copayDue: '₹2,500.00',
+              amountNumber: 2500,
+              status: 'PAID',
+              payer: 'Star Health & Allied Insurance',
+            },
+            {
+              id: 'inv-2',
+              invoiceNumber: 'INV-2026-8912',
+              date: 'Aug 24, 2026',
+              description: 'Comprehensive Metabolic Panel (CMP) & Lipid Profile',
+              total: '₹8,400.00',
+              insuranceCovered: '₹7,000.00',
+              copayDue: '₹1,400.00',
+              amountNumber: 1400,
+              status: 'PAYMENT DUE',
+              payer: 'HDFC ERGO Health Insurance',
+            },
+          ]);
+        } else {
+          setInvoices([]);
+        }
+      })
+      .catch(() => {
+        if (!session?.isDemo) setInvoices([]);
+      })
+      .finally(() => setLoading(false));
   }, []);
 
   const handlePayNow = (inv: any) => {

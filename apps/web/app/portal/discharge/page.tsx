@@ -2,25 +2,27 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { getApiBaseUrl } from '@/lib/api-config';
 
 export default function PatientDischargePage() {
   const [summaries, setSummaries] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api/v1';
+  const apiUrl = getApiBaseUrl();
 
   useEffect(() => {
-    const token = localStorage.getItem('medinexa_token');
-    if (!token) return;
+    const token = typeof window !== 'undefined' ? localStorage.getItem('medinexa_token') : null;
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
 
-    fetch(`${apiUrl}/patient-portal/discharge-summaries`, { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => r.json())
+    fetch(`${apiUrl}/patient-portal/discharge-summaries`, { credentials: 'include', headers })
+      .then((r) => (r.ok ? r.json() : []))
       .then((data) => {
         setSummaries(Array.isArray(data) ? data : []);
         setLoading(false);
       })
       .catch(() => setLoading(false));
-  }, []);
+  }, [apiUrl]);
 
   return (
     <div className="p-8 max-w-5xl mx-auto space-y-8 font-sans">
@@ -55,7 +57,12 @@ export default function PatientDischargePage() {
                 <div>
                   <h3 className="font-extrabold text-sm text-slate-900">Discharge Summary #{ds.id.slice(0, 8)}</h3>
                   <div className="text-xs text-slate-500">
-                    Prepared on {new Date(ds.createdAt).toLocaleDateString()} by Dr. {ds.author?.firstName} {ds.author?.lastName}
+                    Prepared on {new Date(ds.createdAt).toLocaleDateString()} by{' '}
+                    {ds.attendingDoctor?.user
+                      ? `Dr. ${ds.attendingDoctor.user.firstName} ${ds.attendingDoctor.user.lastName}`
+                      : ds.author
+                        ? `Dr. ${ds.author.firstName} ${ds.author.lastName}`
+                        : 'Attending Physician'}
                   </div>
                 </div>
                 <span className="px-3 py-1 bg-emerald-100 text-emerald-800 text-[10px] font-black rounded-full uppercase">
@@ -66,7 +73,7 @@ export default function PatientDischargePage() {
               <div className="space-y-3 text-xs">
                 <div>
                   <div className="font-bold text-slate-400 text-[10px] uppercase">Final Diagnosis</div>
-                  <div className="font-extrabold text-slate-900">{ds.diagnosis || 'Acute Bronchitis & Viral Fever (Resolved)'}</div>
+                  <div className="font-extrabold text-slate-900">{ds.diagnosis || ds.dischargeDiagnosis || 'Diagnosis documented in discharge record'}</div>
                 </div>
                 <div>
                   <div className="font-bold text-slate-400 text-[10px] uppercase">Hospital Treatment Course</div>

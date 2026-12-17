@@ -160,20 +160,13 @@ export default function PatientFamilyPage() {
     setLoading(true);
     const session = getCleanPatientSession();
     const token = getAuthToken();
-
-    if (!token) {
-      if (session?.isDemo) {
-        setFamily(DEMO_FAMILY);
-      } else {
-        setFamily([]);
-      }
-      setLoading(false);
-      return;
-    }
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
 
     try {
       const res = await fetch(`${apiUrl}/patient-portal/family`, {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        headers,
       });
       if (res.ok) {
         const data = await res.json();
