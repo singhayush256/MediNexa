@@ -248,8 +248,11 @@ export default function PatientPortalDashboard() {
     if (!token) return;
 
     try {
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
       const res = await fetchWithTimeout(`${apiUrl}/patient-portal/admissions`, {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        headers,
       });
       if (res.ok) {
         const data = await res.json();
@@ -370,12 +373,14 @@ export default function PatientPortalDashboard() {
           (typeof document !== 'undefined' ? document.cookie.match(/medinexa_token=([^;]+)/)?.[1] : null)
         : null;
 
-    if (token) {
-      Promise.all([
-        fetchWithTimeout(`${apiUrl}/patient-portal/profile`, { headers: { Authorization: `Bearer ${token}` } }).then((r) => (r.ok ? r.json() : null)),
-        fetchWithTimeout(`${apiUrl}/patient-portal/analytics`, { headers: { Authorization: `Bearer ${token}` } }).then((r) => (r.ok ? r.json() : null)),
-        fetchWithTimeout(`${apiUrl}/medication-reminders/today`, { headers: { Authorization: `Bearer ${token}` } }).then((r) => (r.ok ? r.json() : null)),
-      ])
+    const reqHeaders: Record<string, string> = {};
+    if (token) reqHeaders['Authorization'] = `Bearer ${token}`;
+
+    Promise.all([
+      fetchWithTimeout(`${apiUrl}/patient-portal/profile`, { credentials: 'include', headers: reqHeaders }).then((r) => (r.ok ? r.json() : null)),
+      fetchWithTimeout(`${apiUrl}/patient-portal/analytics`, { credentials: 'include', headers: reqHeaders }).then((r) => (r.ok ? r.json() : null)),
+      fetchWithTimeout(`${apiUrl}/medication-reminders/today`, { credentials: 'include', headers: reqHeaders }).then((r) => (r.ok ? r.json() : null)),
+    ])
         .then(([prof, anal, todaySchedule]) => {
           if (prof) setProfile(prof);
           if (anal) {
@@ -422,9 +427,6 @@ export default function PatientPortalDashboard() {
         })
         .catch(() => {})
         .finally(() => setLoading(false));
-    } else {
-      setLoading(false);
-    }
 
     if (typeof window !== 'undefined' && 'Notification' in window) {
       setPushPermission(Notification.permission);

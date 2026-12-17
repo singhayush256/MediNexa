@@ -35,6 +35,7 @@ import {
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { Button, Card, CardHeader, CardTitle, CardDescription, CardContent, Modal } from '@/components/ui';
 import { getApiBaseUrl, fetchWithTimeout, warmUpBackend } from '@/lib/api-config';
+import { getCleanPatientSession, DEMO_SPECIALIST_DOCTORS, getDemoAppointmentsForSession } from '@/lib/demo-patients';
 
 interface DoctorInfo {
   id: string;
@@ -198,6 +199,11 @@ export default function PatientAppointmentsPage() {
         }
       } catch {}
 
+      const session = getCleanPatientSession();
+      if (fetchedList.length === 0 && session?.isDemo === true) {
+        fetchedList = getDemoAppointmentsForSession(session);
+      }
+
       setAppointments(fetchedList);
     } catch (e) {
       console.error('Failed to load patient appointments:', e);
@@ -270,7 +276,12 @@ export default function PatientAppointmentsPage() {
             `Senior consulting specialist in ${specName} with extensive outpatient and inpatient care expertise.`,
         };
       });
-      setDoctors(mapped);
+      const session = getCleanPatientSession();
+      if (mapped.length === 0 && session?.isDemo === true) {
+        setDoctors(DEMO_SPECIALIST_DOCTORS);
+      } else {
+        setDoctors(mapped);
+      }
     } catch (e) {
       console.error('Failed to load doctors list:', e);
     } finally {

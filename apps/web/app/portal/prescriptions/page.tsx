@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { ArrowLeft, Pill, RefreshCw, CheckCircle2, Search, Building2, ShieldCheck, Sparkles } from 'lucide-react';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { Button, Card, CardHeader, CardTitle, CardDescription, CardContent, PrescriptionCard } from '@/components/ui';
+import { getApiBaseUrl } from '@/lib/api-config';
+import { getCleanPatientSession } from '@/lib/demo-patients';
 
 interface MedicineCatalogItem {
   id: string;
@@ -111,10 +113,9 @@ export default function PatientPrescriptionsPage() {
   const [refillAlert, setRefillAlert] = useState<string | null>(null);
 
   const loadPrescriptions = async () => {
-    let isDemoUser = false;
-    let token: string | null = null;
-    if (typeof window !== 'undefined') {
-      token = localStorage.getItem('medinexa_token') || localStorage.getItem('token');
+    const session = getCleanPatientSession();
+    let isDemoUser = session?.isDemo === true;
+    if (!isDemoUser && typeof window !== 'undefined') {
       try {
         const rawUser = localStorage.getItem('medinexa_user');
         if (rawUser) {
@@ -123,22 +124,25 @@ export default function PatientPrescriptionsPage() {
         }
       } catch {}
     }
+    const token =
+      typeof window !== 'undefined'
+        ? localStorage.getItem('medinexa_token') || localStorage.getItem('token')
+        : null;
 
     let baseList: any[] = [];
-    if (token) {
-      try {
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api/v1';
-        const res = await fetch(`${apiUrl}/patient-portal/prescriptions`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data)) {
-            baseList = data;
-          }
+    try {
+      const apiUrl = getApiBaseUrl();
+      const res = await fetch(`${apiUrl}/patient-portal/prescriptions`, {
+        credentials: 'include',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          baseList = data;
         }
-      } catch {}
-    }
+      }
+    } catch {}
 
     if (baseList.length === 0 && isDemoUser) {
       baseList = [

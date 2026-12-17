@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { io, Socket } from 'socket.io-client';
 import { getApiBaseUrl, getWebSocketBaseUrl } from '@/lib/api-config';
+import { getCleanPatientSession, getDemoAdmissionsForSession } from '@/lib/demo-patients';
 
 export default function PatientAdmissionsPage() {
   const [admissions, setAdmissions] = useState<any[]>([]);
@@ -29,6 +30,7 @@ export default function PatientAdmissionsPage() {
   const wsUrl = getWebSocketBaseUrl();
 
   const loadAdmissions = useCallback(async () => {
+    const session = getCleanPatientSession();
     const token = typeof window !== 'undefined' ? localStorage.getItem('medinexa_token') || localStorage.getItem('token') : null;
     const headers: Record<string, string> = {};
     if (token) headers['Authorization'] = `Bearer ${token}`;
@@ -40,10 +42,21 @@ export default function PatientAdmissionsPage() {
       });
       if (res.ok) {
         const data = await res.json();
-        setAdmissions(Array.isArray(data) ? data : []);
+        if (Array.isArray(data) && data.length > 0) {
+          setAdmissions(data);
+        } else if (session?.isDemo === true) {
+          setAdmissions(getDemoAdmissionsForSession(session));
+        } else {
+          setAdmissions([]);
+        }
+      } else if (session?.isDemo === true) {
+        setAdmissions(getDemoAdmissionsForSession(session));
       }
     } catch (e) {
       console.warn('Failed to fetch admissions:', e);
+      if (session?.isDemo === true) {
+        setAdmissions(getDemoAdmissionsForSession(session));
+      }
     } finally {
       setLoading(false);
     }

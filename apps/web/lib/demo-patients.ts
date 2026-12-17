@@ -504,8 +504,14 @@ export function getCleanPatientSession() {
               u.medinexaPersonId ||
               (u.id ? `UHID-${new Date().getFullYear()}-${u.id.slice(0, 6).toUpperCase()}` : 'UHID-NEW-PATIENT');
 
+            // Check if user is a configured demo patient account (either by isDemo flag or matching demo email)
+            const matchedDemoPersona = DEMO_PATIENT_ACCOUNTS.find(
+              (p) => p.email.toLowerCase() === String(u.email || '').toLowerCase(),
+            );
+            const isExplicitDemo = Boolean(u.isDemo || matchedDemoPersona);
+
             // If user is a real registered account (not a demo account)
-            if (!u.isDemo) {
+            if (!isExplicitDemo) {
               return {
                 name: cleanedName,
                 email: u.email || 'patient@medinexa.health',
@@ -524,16 +530,17 @@ export function getCleanPatientSession() {
             // Demo user from localStorage
             return {
               name: cleanedName,
-              email: u.email || 'ayush.singh@patient.medinexa.health',
+              email: u.email || matchedDemoPersona?.email || 'ayush.singh@patient.medinexa.health',
               uhid: realUhid,
-              patientId: u.patientId || 'MNX-P-AYUSH921',
+              patientId: u.patientId || matchedDemoPersona?.patientId || 'MNX-P-AYUSH921',
               initials,
-              age: u.age || 34,
-              gender: u.gender || 'Male',
-              condition: u.condition || 'General Healthcare Monitoring',
-              category: u.category || 'General',
-              healthScore: u.healthScore || 88,
+              age: u.age || matchedDemoPersona?.age || 34,
+              gender: u.gender || matchedDemoPersona?.gender || 'Male',
+              condition: u.condition || matchedDemoPersona?.condition || 'General Healthcare Monitoring',
+              category: u.category || matchedDemoPersona?.category || 'General',
+              healthScore: u.healthScore || matchedDemoPersona?.healthScore || 88,
               isDemo: true,
+              personaData: matchedDemoPersona,
             };
           }
         }
@@ -619,4 +626,140 @@ export function activateDemoPatientSession(patient: DemoPatientAccount, redirect
   if (redirect) {
     window.location.href = '/portal';
   }
+}
+
+export const DEMO_SPECIALIST_DOCTORS = [
+  {
+    id: 'demo-doc-1',
+    name: 'Dr. Rajesh Singh',
+    qualification: 'MBBS, MD, DM (Cardiology)',
+    specialty: 'Cardiology',
+    departmentName: 'Department of Cardiology',
+    facilityName: 'MediNexa General Hospital (Hospital A)',
+    experience: '16+ Years Clinical Experience',
+    rating: 4.9,
+    reviewsCount: 214,
+    consultationFee: '₹800',
+    about: 'Senior Consultant Cardiologist specializing in preventive cardiology, heart failure management, and post-angioplasty rehabilitation.',
+  },
+  {
+    id: 'demo-doc-2',
+    name: 'Dr. Priya Verma',
+    qualification: 'MBBS, MD (General Medicine)',
+    specialty: 'General Medicine',
+    departmentName: 'Internal Medicine OPD',
+    facilityName: 'MediNexa General Hospital (Hospital A)',
+    experience: '12+ Years Clinical Experience',
+    rating: 4.8,
+    reviewsCount: 189,
+    consultationFee: '₹600',
+    about: 'Consultant Physician for chronic metabolic disorders, hypertension, diabetes, and acute fever management.',
+  },
+  {
+    id: 'demo-doc-3',
+    name: 'Dr. Arvind Deshmukh',
+    qualification: 'MBBS, MS (Orthopedics)',
+    specialty: 'Orthopedics',
+    departmentName: 'Orthopedics & Joint Care',
+    facilityName: 'MediNexa Super Specialty Center',
+    experience: '14+ Years Clinical Experience',
+    rating: 4.9,
+    reviewsCount: 162,
+    consultationFee: '₹750',
+    about: 'Specialist in sports injuries, joint replacement rehabilitation, and spine care.',
+  },
+  {
+    id: 'demo-doc-4',
+    name: 'Dr. Meera Nair',
+    qualification: 'MBBS, MD (Neurology)',
+    specialty: 'Neurology',
+    departmentName: 'Neurosciences Center',
+    facilityName: 'MediNexa Super Specialty Center',
+    experience: '11+ Years Clinical Experience',
+    rating: 4.8,
+    reviewsCount: 128,
+    consultationFee: '₹900',
+    about: 'Neurologist focusing on migraine, stroke follow-up, and peripheral neuropathy.',
+  },
+];
+
+export function getDemoAppointmentsForSession(session: ReturnType<typeof getCleanPatientSession> | any) {
+  const persona = session?.personaData || DEMO_PATIENT_ACCOUNTS[0];
+  const docRaw = (persona?.attendingDoctor || 'Dr. Rajesh Singh').replace(/\s*\([^)]*\)\s*/g, '').trim();
+  const [firstName, ...rest] = docRaw.replace(/^Dr\.\s*/i, '').split(' ');
+  const tomorrow = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+  const past = new Date(Date.now() - 10 * 24 * 3600 * 1000).toISOString();
+
+  return [
+    {
+      id: `demo-appt-upcoming-${persona?.id || '01'}`,
+      appointmentNumber: `APT-DEMO-${(persona?.uhid || '2026').slice(-4)}`,
+      appointmentDate: tomorrow,
+      startTime: '10:30 AM',
+      endTime: '11:00 AM',
+      status: 'CONFIRMED',
+      type: 'OPD',
+      queueTokenNumber: 14,
+      reason: persona?.upcomingAppointment || `${persona?.category || 'Cardiology'} Follow-up Consultation`,
+      doctor: {
+        user: { firstName: firstName || 'Rajesh', lastName: rest.join(' ') || 'Singh' },
+        specialty: { name: persona?.category || 'Cardiology' },
+        department: { name: persona?.department || 'Outpatient Department' },
+      },
+      facility: {
+        name: persona?.hospitalName || 'MediNexa General Hospital (Hospital A)',
+      },
+    },
+    {
+      id: `demo-appt-past-${persona?.id || '01'}`,
+      appointmentNumber: `APT-HIST-${(persona?.uhid || '2026').slice(-4)}`,
+      appointmentDate: past,
+      startTime: '04:00 PM',
+      endTime: '04:30 PM',
+      status: 'COMPLETED',
+      type: 'TELEMEDICINE',
+      queueTokenNumber: 8,
+      reason: `Clinical Review: ${persona?.condition || 'Routine Health Checkup'}`,
+      doctor: {
+        user: { firstName: firstName || 'Rajesh', lastName: rest.join(' ') || 'Singh' },
+        specialty: { name: persona?.category || 'Cardiology' },
+        department: { name: persona?.department || 'Outpatient Department' },
+      },
+      facility: {
+        name: persona?.hospitalName || 'MediNexa General Hospital (Hospital A)',
+      },
+    },
+  ];
+}
+
+export function getDemoAdmissionsForSession(session: ReturnType<typeof getCleanPatientSession> | any) {
+  const persona = session?.personaData || DEMO_PATIENT_ACCOUNTS[0];
+  const admittedAt = new Date(Date.now() - 18 * 24 * 3600 * 1000).toISOString();
+  const dischargedAt = new Date(Date.now() - 15 * 24 * 3600 * 1000).toISOString();
+  return [
+    {
+      id: `demo-adm-${persona?.id || '01'}`,
+      admissionNumber: `ADM-2026-${(persona?.uhid || '4826').slice(-4)}`,
+      status: 'DISCHARGED',
+      admissionType: 'INPATIENT_WARD',
+      admittedAt,
+      dischargedAt,
+      chiefComplaint: persona?.condition || 'Cardiac Monitoring & Inpatient Observation',
+      facility: { name: persona?.hospitalName || 'MediNexa General Hospital (Hospital A)' },
+      department: { name: persona?.department || 'Department of Cardiology' },
+      currentBed: {
+        bedNumber: 'CCU-204',
+        bedType: 'ICU / CCU',
+        ward: { name: 'Cardiac Care Unit (CCU)' },
+      },
+      statusHistory: [
+        { status: 'ADMITTED', createdAt: admittedAt, notes: 'Admitted for inpatient observation and telemetry.' },
+        { status: 'DISCHARGED', createdAt: dischargedAt, notes: 'Stable vitals; discharged with home care medications.' },
+      ],
+      dischargeSummary: {
+        id: `demo-ds-${persona?.id || '01'}`,
+        diagnosis: persona?.condition || 'Stabilized Inpatient Care',
+      },
+    },
+  ];
 }

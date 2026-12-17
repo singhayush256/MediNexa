@@ -258,12 +258,22 @@ export default function PatientLabReportsPage() {
             };
           });
           setReports([...localUnified, ...mapped]);
-        } else {
+        } else if (localUnified.length > 0) {
           setReports(localUnified);
+        } else if (getCleanPatientSession()?.isDemo === true) {
+          setReports(DEFAULT_LAB_REPORTS);
+        } else {
+          setReports([]);
         }
       })
       .catch(() => {
-        setReports(localUnified);
+        if (localUnified.length > 0) {
+          setReports(localUnified);
+        } else if (getCleanPatientSession()?.isDemo === true) {
+          setReports(DEFAULT_LAB_REPORTS);
+        } else {
+          setReports([]);
+        }
       })
       .finally(() => setLoading(false));
   }, []);

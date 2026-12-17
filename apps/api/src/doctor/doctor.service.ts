@@ -23,7 +23,7 @@ export class DoctorService {
 
     const where: any = {};
 
-    if (roleCode && roleCode !== RoleCode.MEDINEXA_ADMIN && userFacilityId) {
+    if (roleCode && roleCode !== RoleCode.MEDINEXA_ADMIN && roleCode !== RoleCode.PATIENT && userFacilityId) {
       if (filters.facilityId && filters.facilityId !== userFacilityId) {
         throw new ForbiddenException('Access denied. Resource belongs to another hospital facility.');
       }
