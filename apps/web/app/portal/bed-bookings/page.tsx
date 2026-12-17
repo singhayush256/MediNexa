@@ -70,7 +70,11 @@ export default function PatientBedBookingsHistoryPage() {
       } catch {}
     }
 
-    setBookings(localList.length > 0 ? localList : (DEMO_BED_BOOKINGS as any));
+    const isDemoUser =
+      typeof window !== 'undefined' &&
+      Boolean(JSON.parse(localStorage.getItem('medinexa_user') || 'null')?.isDemo);
+
+    setBookings(localList.length > 0 ? localList : isDemoUser ? (DEMO_BED_BOOKINGS as any) : []);
 
     try {
       const res = await apiFetch<BedBookingDto[]>('/bed-bookings/my');

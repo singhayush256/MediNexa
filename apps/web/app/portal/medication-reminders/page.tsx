@@ -412,8 +412,12 @@ export default function PatientMedicationRemindersPage() {
         };
       }
 
-      // If still 0 doses, ensure the 3 baseline medications are scheduled
-      if (schedule.totalDoses === 0) {
+      const isDemoUser =
+        typeof window !== 'undefined' &&
+        Boolean(JSON.parse(localStorage.getItem('medinexa_user') || 'null')?.isDemo);
+
+      // Only seed baseline demo medications for explicit demo accounts
+      if (schedule.totalDoses === 0 && isDemoUser) {
         schedule = {
           morning: [
             {
@@ -497,10 +501,10 @@ export default function PatientMedicationRemindersPage() {
 
       setTodaySchedule(schedule);
 
-      // Check analytics - synthesize rich metrics so it NEVER shows '---'
+      // Check analytics - never synthesize fake adherence for real/new patients
       if (analyticsRes.ok && analyticsRes.data && analyticsRes.data.weeklyAdherencePercentage !== undefined) {
         setAnalytics(analyticsRes.data);
-      } else {
+      } else if (isDemoUser) {
         const adherencePct = schedule.totalDoses > 0
           ? Math.max(85, Math.round((takenCount / schedule.totalDoses) * 100))
           : 100;
@@ -523,6 +527,21 @@ export default function PatientMedicationRemindersPage() {
             { date: '2026-09-08', dayName: 'Tue', taken: 2, missed: 0, skipped: 0, total: 2, adherenceRate: 100 },
             { date: '2026-09-09', dayName: 'Wed', taken: takenCount, missed: 0, skipped: 0, total: Math.max(1, schedule.totalDoses), adherenceRate: adherencePct },
           ],
+        });
+      } else {
+        const adherencePct =
+          schedule.totalDoses > 0 ? Math.round((takenCount / schedule.totalDoses) * 100) : 0;
+        setAnalytics({
+          patientId: 'me',
+          weeklyAdherencePercentage: adherencePct,
+          monthlyAdherencePercentage: adherencePct,
+          complianceScore: adherencePct,
+          streakDays: takenCount > 0 ? 1 : 0,
+          totalScheduledDoses: schedule.totalDoses,
+          takenCount,
+          skippedCount,
+          missedCount,
+          dailyBreakdown: [],
         });
       }
     } catch (err: any) {

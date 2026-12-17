@@ -380,7 +380,7 @@ export default function PatientPortalDashboard() {
           if (prof) setProfile(prof);
           if (anal) {
             setAnalytics(anal);
-            const isDemo = getCleanPatientSession()?.isDemo !== false;
+            const isDemo = getCleanPatientSession()?.isDemo === true;
             if (!isDemo) {
               setActivePrescriptionsCount(anal.prescriptionsCount ?? 0);
             }
@@ -406,14 +406,14 @@ export default function PatientPortalDashboard() {
               setTodayMedicines(merged);
               setMissedDosesCount(calculateMissedCount(merged));
             } else {
-              const isDemo = getCleanPatientSession()?.isDemo !== false;
+              const isDemo = getCleanPatientSession()?.isDemo === true;
               if (!isDemo) {
                 setTodayMedicines([]);
                 setMissedDosesCount(0);
               }
             }
           } else {
-            const isDemo = getCleanPatientSession()?.isDemo !== false;
+            const isDemo = getCleanPatientSession()?.isDemo === true;
             if (!isDemo) {
               setTodayMedicines([]);
               setMissedDosesCount(0);

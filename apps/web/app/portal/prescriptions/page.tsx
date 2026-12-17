@@ -223,6 +223,42 @@ export default function PatientPrescriptionsPage() {
       }
     }
     setPrescriptions(baseList);
+
+    if (typeof window !== 'undefined') {
+      const token = localStorage.getItem('medinexa_token') || localStorage.getItem('token');
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api/v1';
+      fetch(`${apiUrl}/patient-portal/prescriptions`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: 'include',
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((apiData) => {
+          if (Array.isArray(apiData) && apiData.length > 0) {
+            const mappedFromApi: any[] = apiData.map((rx: any) => {
+              const firstItem = Array.isArray(rx.items) && rx.items[0] ? rx.items[0] : {};
+              const docUser = rx.doctor?.user;
+              const docName = docUser
+                ? `Dr. ${docUser.firstName || ''} ${docUser.lastName || ''}`.trim()
+                : 'Attending Physician';
+              return {
+                id: rx.id,
+                medicineName: firstItem.medication?.name || firstItem.instructions || rx.prescriptionNumber || 'Prescribed Medication',
+                dosage: firstItem.dosage || 'As directed',
+                frequency: firstItem.frequency || 'Daily',
+                duration: firstItem.duration || '5 Days',
+                refillsLeft: 0,
+                prescribedBy: docName,
+                prescribedDate: rx.createdAt ? new Date(rx.createdAt).toLocaleDateString() : 'Recent',
+                status: rx.status === 'DISPENSED' ? 'DISPENSED' : 'PENDING',
+                isLabMedicine: false,
+                purchaseStatus: rx.status === 'DISPENSED' ? 'BOUGHT' : 'UNBOUGHT',
+              };
+            });
+            setPrescriptions(mappedFromApi);
+          }
+        })
+        .catch(() => null);
+    }
   };
 
   useEffect(() => {
