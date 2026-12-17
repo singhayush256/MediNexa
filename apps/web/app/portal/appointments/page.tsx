@@ -177,14 +177,18 @@ export default function PatientAppointmentsPage() {
         }
       }
 
-      // 3. Merge with local cached appointments
+      // 3. Merge with local cached appointments scoped to current user only
       try {
+        const currentUser = JSON.parse(localStorage.getItem('medinexa_user') || 'null');
+        const currentOwner = currentUser?.id || currentUser?.userId || currentUser?.email || null;
         const localCached = JSON.parse(localStorage.getItem('medinexa_local_appointments') || '[]');
         if (Array.isArray(localCached) && localCached.length > 0) {
           const existingIds = new Set(
             fetchedList.map((a: any) => a.id || a.appointmentNumber || `${a.appointmentDate}-${a.startTime}`),
           );
           for (const item of localCached) {
+            if (currentOwner && item._ownerKey && item._ownerKey !== currentOwner) continue;
+            if (currentOwner && !item._ownerKey && fetchedList.length === 0) continue;
             const itemKey = item.id || item.appointmentNumber || `${item.appointmentDate}-${item.startTime}`;
             if (!existingIds.has(itemKey)) {
               fetchedList.unshift(item);
@@ -658,21 +662,22 @@ export default function PatientAppointmentsPage() {
 
       setRescheduleModalOpen(false);
 
-      if (token) {
-        await fetch(`${apiUrl}/appointments/${apptToReschedule.id}/reschedule`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            appointmentDate: rescheduleDate,
-            startTime: rescheduleSlot,
-            endTime: endTimeStr,
-            reason: rescheduleReason.trim() || 'Rescheduled by patient request',
-          }),
-        }).catch(() => {});
-      }
+      const csrfMatch = typeof document !== 'undefined' ? document.cookie.match(/medinexa_csrf=([^;]+)/)?.[1] : null;
+      const rescheduleHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) rescheduleHeaders['Authorization'] = `Bearer ${token}`;
+      if (csrfMatch) rescheduleHeaders['X-CSRF-Token'] = decodeURIComponent(csrfMatch);
+
+      await fetch(`${apiUrl}/appointments/${apptToReschedule.id}/reschedule`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: rescheduleHeaders,
+        body: JSON.stringify({
+          appointmentDate: rescheduleDate,
+          startTime: rescheduleSlot,
+          endTime: endTimeStr,
+          reason: rescheduleReason.trim() || 'Rescheduled by patient request',
+        }),
+      }).catch(() => {});
     } catch (err: any) {
       setRescheduleModalOpen(false);
     } finally {
@@ -733,18 +738,19 @@ export default function PatientAppointmentsPage() {
 
       setCancelModalOpen(false);
 
-      if (token) {
-        await fetch(`${apiUrl}/appointments/${apptToCancel.id}/cancel`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            reason: cancelReason.trim() || 'Cancelled by patient',
-          }),
-        }).catch(() => {});
-      }
+      const csrfMatch = typeof document !== 'undefined' ? document.cookie.match(/medinexa_csrf=([^;]+)/)?.[1] : null;
+      const cancelHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) cancelHeaders['Authorization'] = `Bearer ${token}`;
+      if (csrfMatch) cancelHeaders['X-CSRF-Token'] = decodeURIComponent(csrfMatch);
+
+      await fetch(`${apiUrl}/appointments/${apptToCancel.id}/cancel`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: cancelHeaders,
+        body: JSON.stringify({
+          reason: cancelReason.trim() || 'Cancelled by patient',
+        }),
+      }).catch(() => {});
     } catch (err: any) {
       setCancelModalOpen(false);
     } finally {

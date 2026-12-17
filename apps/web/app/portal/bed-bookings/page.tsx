@@ -57,6 +57,13 @@ export default function PatientBedBookingsHistoryPage() {
   ];
 
   const loadMyBookings = async () => {
+    const currentUser =
+      typeof window !== 'undefined'
+        ? JSON.parse(localStorage.getItem('medinexa_user') || 'null')
+        : null;
+    const isDemoUser = Boolean(currentUser?.isDemo);
+    const currentUserId = currentUser?.id || currentUser?.userId || currentUser?.email || null;
+
     let localList: any[] = [];
     if (typeof window !== 'undefined') {
       try {
@@ -64,25 +71,24 @@ export default function PatientBedBookingsHistoryPage() {
         if (stored) {
           const parsed = JSON.parse(stored);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            localList = parsed;
+            localList = currentUserId
+              ? parsed.filter((b: any) => !b._ownerKey || b._ownerKey === currentUserId)
+              : parsed;
           }
         }
       } catch {}
     }
 
-    const isDemoUser =
-      typeof window !== 'undefined' &&
-      Boolean(JSON.parse(localStorage.getItem('medinexa_user') || 'null')?.isDemo);
-
     setBookings(localList.length > 0 ? localList : isDemoUser ? (DEMO_BED_BOOKINGS as any) : []);
 
     try {
       const res = await apiFetch<BedBookingDto[]>('/bed-bookings/my');
-      if (res.ok && res.data && Array.isArray(res.data) && res.data.length > 0) {
-        const ids = new Set(res.data.map((b) => b.id));
-        const merged = [...res.data, ...localList.filter((b) => !ids.has(b.id))];
-        setBookings(merged);
-        try { localStorage.setItem('medinexa_local_bed_bookings', JSON.stringify(merged)); } catch {}
+      if (res.ok && Array.isArray(res.data)) {
+        const scopedData = res.data.map((b: any) => ({ ...b, _ownerKey: currentUserId }));
+        setBookings(scopedData.length > 0 ? scopedData : isDemoUser ? (DEMO_BED_BOOKINGS as any) : []);
+        try {
+          localStorage.setItem('medinexa_local_bed_bookings', JSON.stringify(scopedData));
+        } catch {}
       }
     } catch (err) {
       console.warn('Using local bed reservations cache');
