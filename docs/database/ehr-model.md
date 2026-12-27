@@ -1,4 +1,4 @@
-# MediNexa Day 7 Database EHR Model Documentation
+# MediNexa EHR Database Model Documentation
 
 ## Relational Schema
 

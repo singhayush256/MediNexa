@@ -211,3 +211,26 @@
 - Discovered and fixed a concurrent `verifyPayment()` transaction ordering defect in `apps/api/src/payments/payment.service.ts` (moved atomic `PaymentOrder` capture claim before `billingInvoice.create()`).
 - Published `docs/qa/PHASE11_TEST_STRATEGY.md` and `docs/qa/PHASE11_FINAL_QA_REPORT.md`.
 - **Final Release Decision:** **NO-GO for Production** until `BLOCKED` / `NOT VERIFIED` staging gates (live PostgreSQL `migrate deploy` + PITR restore drill, live Redis/ClamAV/TURN/Razorpay sandbox, and multi-role browser E2E) pass in an isolated staging environment.
+
+---
+
+## Codebase Cleanup & Documentation Audit (2026-12-27)
+
+### Summary of Changes (Uncommitted on Branch `cleanup/codebase-and-docs`)
+- **Backup & Git Isolation:** Created external backup at `C:\Users\Tushar\OneDrive\Desktop\MediNexa-main-backup-2026-12-27`, initialized local Git baseline on `main` (`a8e7bc6`), and isolated all edits on `cleanup/codebase-and-docs` without committing or pushing.
+- **Documentation Consolidation:** Consolidated unique environment setup, security matrix, RBAC/route testing, workflow architecture, production incident history, backup/deployment runbooks, and operations guides under `docs/` (indexed in [`docs/README.md`](./README.md)), moved 4 security specs into `docs/security/`, repaired 8 `file://` links in `docs/frontend/PHASE7_DESIGN_SYSTEM_AND_UX.md`, and removed 125 redundant root reports plus 5 outdated stub docs (`86` `.md` files retained repo-wide; `0` broken local Markdown links).
+- **Dead Code & Duplicate Assets Removed:** Removed confirmed unreferenced stub providers, superseded utility, unused `medication` module, 10 unused DTOs, 2 orphaned web prototypes (`EmergencyGuardianFloatingSOS.tsx`, `pdf-engine.ts`), and duplicate root `public/showcase/` assets; removed unused `AwsS3Provider` import from `apps/api/src/storage/storage.module.ts`.
+
+### Verification Results (Post-Cleanup)
+- `npm run build --workspace=@medinexa/types` & `@medinexa/validation`: Passed (Exit `0`).
+- `npx prisma validate --schema=database/prisma/schema.prisma`: Passed (Exit `0`, with `DATABASE_URL` and `DIRECT_URL` set).
+- `node scripts/verify-route-security.mjs`: Passed (`226` frontend routes, `67` API controllers, `107` permissions).
+- `npm run lint --workspace=@medinexa/api` & `@medinexa/web`: Passed (`0` errors; `20` pre-existing `@next/next/no-img-element` warnings in Web).
+- `npm run typecheck --workspace=@medinexa/api` & `@medinexa/web`: Passed (Exit `0`).
+- `npm run build --workspace=@medinexa/api` & `npm run build --workspace=@medinexa/web`: Passed (`232/232` Next.js static pages generated).
+- `npm test --workspace=@medinexa/api`: Passed (`520 / 520` tests across `160` suites, `0` failed, `0` skipped; isolated in-memory/mocked Prisma harnesses).
+- `python -m py_compile services/ml-forecasting/main.py services/ml-forecasting/forecaster.py`: Passed (Exit `0`).
+
+### Remaining Blockers & Rollback Procedure
+- **Unresolved Production / Security Blockers (Unchanged Outside Approval Gate):** Live PostgreSQL/Redis/Storage/Razorpay staging smoke validation not run locally; `apps/api/src/radiology/radiology.service.ts` (`MEDINEXA_ADMIN` fallback UUID) and `facility.findFirst()` fallbacks noted in `docs/release/FULL_PROJECT_AUDIT.md` remain for gated remediation; `apps/web/next.config.js` retains `eslint.ignoreDuringBuilds: true` due to Next.js 14 vs ESLint 9 flat config incompatibility; unapproved cleanup candidates (unused locals/imports, unused npm packages `otplib`/`react-hook-form`/`prettier`, `PermissionGuard.tsx`, `use-api-query.ts`, and 6 unused `components/ui/*` primitives) remain untouched.
+- **Rollback Procedure:** Discard uncommitted changes on `cleanup/codebase-and-docs` with `git checkout -- . && git clean -fd` (or switch back to baseline commit `a8e7bc6` on `main`), or restore directly from the external backup snapshot `C:\Users\Tushar\OneDrive\Desktop\MediNexa-main-backup-2026-12-27`.

@@ -1,60 +1,38 @@
 # MediNexa Database Architecture Overview
 
-## Database Engine & Migration Tool
+## 1. Persistence Stack
 
-- **Engine**: PostgreSQL 18
-- **ORM / Migration Tool**: Prisma ORM 5+
-- **Database Name**: `medinexa`
+- **Database Engine:** PostgreSQL 15+ (Neon Serverless PostgreSQL in cloud environments)
+- **ORM & Migration Tool:** Prisma ORM (`@prisma/client` / `prisma` v5.x)
+- **Schema Location:** [`database/prisma/schema.prisma`](../../database/prisma/schema.prisma)
+- **Migrations Directory:** [`database/prisma/migrations/`](../../database/prisma/migrations/)
 
----
-
-## Day 1 Foundation Models
-
-For Day 1, only the core identity, access control, and organization models are created:
-
-### 1. `Organization`
-Represents health networks, hospitals, clinics, pathology labs, and pharmacies.
-- `id`: UUID (Primary Key)
-- `name`: String
-- `code`: String (Unique, e.g. `MEDINEXA-HQ`)
-- `type`: String (`HOSPITAL`, `CLINIC`, `LAB`, `PHARMACY`)
-- `createdAt`, `updatedAt`: Timestamps
-
-### 2. `Role`
-Role-Based Access Control (RBAC) definition.
-- `id`: UUID (Primary Key)
-- `name`: Display Name
-- `code`: Unique Role Code (`SYSTEM_ADMIN`, `HOSPITAL_ADMIN`, `DOCTOR`, `NURSE`, `RECEPTIONIST`, `PATIENT`, `PHARMACIST`, `LAB_TECH`)
-- `description`: Optional text
-
-### 3. `User`
-Primary user identity model connecting platform users to roles and organizations.
-- `id`: UUID (Primary Key)
-- `email`: String (Unique)
-- `passwordHash`: String (Bcrypt / Argon2 hash)
-- `firstName`, `lastName`: String
-- `phone`: String (Optional)
-- `roleId`: Foreign Key -> `Role.id`
-- `organizationId`: Foreign Key -> `Organization.id`
-- `isActive`: Boolean flag
+### Dual-Connection Pooling Strategy
+- `DATABASE_URL`: Pooled connection string (e.g., PgBouncer `?pgbouncer=true`) used by `PrismaService` at runtime.
+- `DIRECT_URL`: Unpooled direct TCP connection string used exclusively by Prisma CLI for schema migrations (`prisma migrate deploy`, `prisma validate`).
 
 ---
 
-## Strategy for Future Database Expansion
+## 2. Core Data Domains
 
-As new domain modules are introduced, the database schema will be extended modularly:
-1. **Patient Management**: `PatientProfile`, `MedicalHistory`, `EmergencyContact` linked to `User`.
-2. **Clinical & Appointments**: `DoctorProfile`, `Specialty`, `Appointment`, `ConsultationNote`.
-3. **Medical Records & Prescriptions**: `MedicalRecord`, `Prescription`, `PrescriptionItem`.
-4. **Bed & Admission Management**: `Ward`, `Bed`, `Admission`, `Transfer`, `DischargeSummary`.
-5. **Lab & Pharmacy**: `LabTestOrder`, `LabResult`, `PharmacyInventory`, `MedicationDispense`.
-6. **Audit & Compliance**: `AuditLog`, `PatientConsent`.
+1. **Identity, Governance & Audit:** `Organization`, `Facility`, `Department`, `Role`, `User`, `UserRefreshToken`, `StaffInvitation`, `ManagerPermission`, `AuditEvent`, `DataSubjectRequest`, `SequenceCounter`.
+2. **Infrastructure & Inpatient Operations:** `Ward`, `Room`, `Bed`, `HospitalBedStatus`, `BedReservation`, `BedAssignment`, `BedStatusHistory`, `Admission`, `AdmissionTransfer`, `AdmissionStatusHistory`, `DischargeSummary`.
+3. **Patients, Clinicians & Scheduling:** `PatientProfile`, `DoctorProfile`, `Specialty`, `DoctorSchedule`, `Appointment`, `OpdToken`, `EmergencyContact`, `FamilyMember`, `HealthScore`, `AbhaProfile`.
+4. **EHR, Diagnostics & Pharmacy:** `ClinicalEncounter`, `ClinicalNote`, `ClinicalNoteVersion`, `VitalSign`, `Diagnosis`, `LabOrder`, `LabOrderItem`, `LabTest`, `Specimen`, `LabResult`, `LabResultVersion`, `RadiologyOrder`, `RadiologyStudy`, `RadiologyReport`, `Medication`, `Prescription`, `PrescriptionItem`, `MedicationOrder`, `MedicationReminder`, `ReminderHistory`, `InventoryTransaction`.
+5. **Emergency, Ambulance & Referrals:** `EmergencyRequest`, `EmergencyVisit`, `TriageAssessment`, `Ambulance`, `AmbulanceDriverProfile`, `AmbulanceDispatch`, `AmbulanceLocation`, `HospitalReferral`, `CrossFacilityTransfer`, `MedicalRecordTransferAuthorization`.
+6. **Billing, Payments & Subscriptions:** `Invoice`, `BillingInvoice`, `BillingLineItem`, `PaymentOrder`, `PaymentTransaction`, `PaymentWebhookEvent`, `TaxConfiguration`, `InsuranceProvider`, `InsurancePolicy`, `InsuranceClaim`, `OrganizationSubscription`.
+7. **Storage, Telemedicine & Messaging:** `FileAttachment` (quarantine scan lifecycle & legal hold), `AttachmentAudit`, `TelemedicineSession`, `TelemedicineParticipant`, `TelemedicineChatMessage`, `Notification`, `DomainOutboxEvent`.
 
 ---
 
-## Migration & Seeding Commands
+## 3. Common Database Commands
 
-- Generate Prisma Client: `npm run db:generate`
-- Run Migration: `npm run db:migrate`
-- Run Seed: `npm run db:seed`
-- Launch Prisma Studio GUI: `npm run db:studio`
+```bash
+npm run db:generate          # Generate Prisma Client
+npm run db:migrate:deploy    # Apply forward-only production/staging migrations
+npx prisma validate --schema=database/prisma/schema.prisma
+npm run db:seed              # Seed synthetic non-production dataset
+npm run db:studio            # Launch Prisma Studio locally
+```
+
+See [Database Migration & Architecture Stabilization Plan](PHASE2_MIGRATION_AND_ARCHITECTURE_PLAN.md) and [Database Deployment Guide](../deployment/database-deployment.md) for operational migration rules.

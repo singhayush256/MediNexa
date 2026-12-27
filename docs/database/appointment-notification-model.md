@@ -1,4 +1,4 @@
-# MediNexa Day 10 Database Models Documentation
+# MediNexa Appointment, Notification & Audit Database Models Documentation
 
 ## Entities
 

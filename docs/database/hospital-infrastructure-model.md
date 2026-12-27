@@ -1,4 +1,4 @@
-# MediNexa Day 4 Database Infrastructure Model Documentation
+# MediNexa Hospital Infrastructure Database Model Documentation
 
 ## Entity Relationship Overview
 

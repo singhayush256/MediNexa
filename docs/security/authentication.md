@@ -1,74 +1,33 @@
-# MediNexa Authentication & RBAC Security Overview
+# MediNexa Authentication, Session Lifecycle & RBAC Overview
 
-## 1. Password Security Strategy
+## 1. Password & Credential Security
 
-- **Algorithm**: `bcrypt` (Salt Rounds = 10)
-- **Plaintext Protection**: Passwords are NEVER stored in plaintext under any circumstances.
-- **API Exclusions**: `passwordHash` is excluded from all user DTOs and API responses (`toUserDto`).
-- **Logging Policy**: Credentials, tokens, and password hashes are strictly prohibited from log outputs.
-
----
-
-## 2. Token-Based Authentication Architecture
-
-- **Token Type**: JSON Web Token (JWT)
-- **Signing Algorithm**: HMAC SHA-256 (`HS256`)
-- **Token Claims Payload**:
-  - `sub`: User ID (UUID)
-  - `email`: User Email
-  - `role`: Assigned Role Code (e.g. `DOCTOR`, `PATIENT`, `MEDINEXA_ADMIN`)
-  - `status`: User Account Status (`ACTIVE`, `SUSPENDED`, `DISABLED`)
-  - `organizationId`: Associated Facility ID
-- **Token Storage**:
-  - Web Client: `localStorage` and `SameSite=Lax` cookie.
-  - Request Transport: `Authorization: Bearer <token>` header.
+- **Hashing:** `bcryptjs` password hashing (`passwordHash` excluded from all API DTOs).
+- **Complexity Policy:** Minimum 8 characters including uppercase, lowercase, numeric digit, and special character.
+- **Logging Policy:** Credentials, JWTs, refresh tokens, TOTP seeds, and PHI are strictly excluded from logs and audit payloads.
 
 ---
 
-## 3. Account Status Enforcement
+## 2. Session Transport, CSRF & Token Rotation
 
-All user accounts have a status field:
-- `ACTIVE` — Authorized for login.
-- `SUSPENDED` — Temporarily locked out (returns `401 Unauthorized`).
-- `DISABLED` — Permanently deactivated (returns `401 Unauthorized`).
-
----
-
-## 4. Role-Based Access Control (RBAC) Architecture
-
-MediNexa utilizes database-backed roles rather than hardcoded string logic in domain controllers.
-
-### Application Roles Matrix
-1. `PATIENT` — Patient access portal
-2. `DOCTOR` — Physician & clinical provider access
-3. `NURSE` — Nursing & clinical staff access
-4. `RECEPTIONIST` — Front desk registration & intake
-5. `LAB_STAFF` — Pathology & laboratory staff
-6. `PHARMACY_STAFF` — Pharmacy management staff
-7. `AMBULANCE_DRIVER` — Emergency response & dispatch
-8. `HOSPITAL_ADMIN` — Facility administrator (Privileged)
-9. `MEDINEXA_ADMIN` — System administrator (Privileged)
-
-### NestJS RBAC Guard Implementation
-Endpoints utilize NestJS decorators and guards:
-```typescript
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(RoleCode.DOCTOR, RoleCode.MEDINEXA_ADMIN)
-@Get('clinical-record')
-```
+- **Access & Refresh Tokens:** Signed via `getJwtSecret()` (`apps/api/src/common/utils/jwt-secret.util.ts`), which fails closed in `production` and `staging` if `JWT_SECRET` is absent, weak (`<32` chars), or matches the dev default.
+- **Cookie + CSRF Support:** `AuthController` issues `HttpOnly`, `SameSite=Lax` cookies (`medinexa_access_token`, `medinexa_refresh_token`) plus a double-submit CSRF cookie (`medinexa_csrf`, validated via `X-CSRF-Token` on cookie-authenticated mutations in `apps/api/src/main.ts`). Legacy `localStorage` Bearer dual-read remains tracked under `AUD-014` for full retirement.
+- **Refresh Token Rotation & Replay Revocation:** `RefreshTokenService` hashes refresh tokens with SHA-256 and executes atomic rotation inside a database transaction (`WHERE id = $id AND is_revoked = false AND replaced_by IS NULL`), revoking the entire token family if reuse is detected.
+- **Immediate Account Suspension Check:** `JwtStrategy.validate()` rejects `SUSPENDED` / `DISABLED` accounts on every request.
 
 ---
 
-## 5. HTTP Error Code Distinctions
+## 3. RFC 6238 Two-Factor Authentication (TOTP)
 
-- **`401 Unauthorized`**: Returned when request lacks valid authentication credentials (e.g. missing/invalid JWT token, expired session, incorrect login credentials, or non-ACTIVE account status).
-- **`403 Forbidden`**: Returned when an authenticated user attempts to access an endpoint for which their assigned role lacks permission.
-- **`400 Bad Request`**: Returned for invalid input parameters (e.g., malformed email, short password, or prohibited self-registration for administrative roles).
+- Implemented via `speakeasy`, `qrcode`, and AES-256-GCM encrypted secrets (`TotpCryptoService` using dedicated `TOTP_ENCRYPTION_KEY`).
+- Single-use recovery backup codes are HMAC-SHA256 hashed.
+- Repeated failed verification attempts trigger account lockout (`5` failures -> `15` minutes).
+- Mandatory MFA is enforced for privileged administrator roles when `NODE_ENV=production` or `ENFORCE_PRIVILEGED_MFA=true`.
 
 ---
 
-## 6. Privileged Role Registration Control
+## 4. Onboarding & Access Control Boundaries
 
-Self-registration (`POST /api/v1/auth/register`) is permitted for public roles (`PATIENT`, `DOCTOR`, `NURSE`, `RECEPTIONIST`, `LAB_STAFF`, `PHARMACY_STAFF`, `AMBULANCE_DRIVER`).
-
-Public self-registration for privileged administrative roles (`HOSPITAL_ADMIN` and `MEDINEXA_ADMIN`) is **prohibited** and yields an immediate `400 Bad Request` error. Privileged roles require controlled administrative assignment.
+- **Patient Self-Registration:** `POST /api/v1/auth/register` (and `/register-setup-totp` -> `/register-verify-totp`) is restricted strictly to `PATIENT` / `GUARDIAN`.
+- **Invite-Only Staff Onboarding:** Hospital staff and administrators (`DOCTOR`, `NURSE`, `RECEPTIONIST`, `LAB_STAFF`, `PHARMACY_STAFF`, `HOSPITAL_ADMIN`, `MANAGER`, etc.) **cannot self-register**; accounts require a single-use SHA-256-hashed invitation token issued by an authorized `MEDINEXA_ADMIN`, `HOSPITAL_ADMIN`, or delegated `MANAGER`.
+- **Deny-by-Default Guards:** Endpoints enforce `JwtAuthGuard`, `RolesGuard`, `PermissionGuard`, and global `HospitalTenantGuard`. See [Enterprise Security Hardening Record](ENTERPRISE_SECURITY_HARDENING_RECORD.md) and [Authorization Architecture](AUTHORIZATION_ARCHITECTURE.md).

@@ -35,7 +35,7 @@
 - **Goal:** Improve long-term maintainability and commercial polish.
 - **Items:**
   1. `AUD-015`: Consolidate overlapping modules (`Lab`/`Laboratory`, `Billing`/`Finance`/`RevenueCycle`/`Payments`, `Emergency`/`Ems`) and split 1,500–4,300 line files.
-  2. `AUD-016`: Label illustrative landing-page metrics and archive legacy root `MEDINEXA_*.md` reports under `docs/archive/`.
+  2. `AUD-016`: Label illustrative landing-page metrics and consolidate legacy root `MEDINEXA_*.md` reports under `docs/`.
 
 ---
 

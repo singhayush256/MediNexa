@@ -1,4 +1,4 @@
-# MediNexa Day 6 Architecture: Patient Admission, Discharge, & Transfer Engine
+# MediNexa Admission, Discharge & Transfer Engine Architecture
 
 ## 1. Architectural Model & Entity Hierarchy
 
@@ -47,4 +47,4 @@ To guarantee strict relational integrity across multi-step operations:
 
 3. **Bed Transfer Engine**:
    - `prisma.$transaction` calls `BedService.releaseBed` for old bed (`CLEANING`), calls `BedService.assignBed` for target bed (`OCCUPIED`), creates `AdmissionTransfer` audit log, and updates `Admission.status` to `TRANSFERRED`.
-   - Concurrent transfer attempts for the same target bed trigger Day 5 atomic state locks, resulting in `1 SUCCESS (200/201)` and `1 CONFLICT (409 Conflict)`.
+   - Concurrent transfer attempts for the same target bed trigger atomic bed state locks, resulting in `1 SUCCESS (200/201)` and `1 CONFLICT (409 Conflict)`.

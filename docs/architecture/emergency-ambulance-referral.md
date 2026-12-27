@@ -2,7 +2,7 @@
 
 ## 1. System Architecture Overview
 
-Day 9 introduces emergency dispatch, ambulance fleet telematics, inter-hospital referrals, and cross-facility patient transfers to the MediNexa enterprise healthcare platform.
+MediNexa provides emergency dispatch, ambulance fleet telematics, inter-hospital referrals, and cross-facility patient transfers across network facilities.
 
 ```
 EmergencyRequest ──> AmbulanceDispatch ──> Ambulance & Driver Profile & GPS Telemetry

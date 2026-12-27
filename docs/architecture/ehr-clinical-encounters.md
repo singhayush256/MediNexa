@@ -1,4 +1,4 @@
-# MediNexa Day 7 Architecture: EHR & Clinical Encounter Foundation
+# MediNexa EHR & Clinical Encounter Architecture
 
 ## 1. Core EHR Relational Model
 

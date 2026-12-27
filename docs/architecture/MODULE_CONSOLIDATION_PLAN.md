@@ -19,4 +19,4 @@ Inspection of `apps/api/src/app.module.ts` confirms the following overlapping mo
   - `docs/audit/MASTER_AUDIT.md`, `ISSUE_REGISTER.md`, `FEATURE_VERIFICATION_MATRIX.md`, `ARCHITECTURE_MAP.md`, `IMPLEMENTATION_ROADMAP.md`
   - `docs/security/ENTERPRISE_SECURITY_HARDENING_RECORD.md`
   - `docs/database/PHASE2_MIGRATION_AND_ARCHITECTURE_PLAN.md`
-- Legacy root `MEDINEXA_*.md` and `medinexa_*.md` files are retained in place for git history stability and superseded by the canonical `docs/` hierarchy above.
+- Redundant historical `MEDINEXA_*.md` and `medinexa_*.md` root reports have been consolidated into the canonical `docs/` hierarchy (`docs/README.md`).

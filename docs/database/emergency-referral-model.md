@@ -1,4 +1,4 @@
-# MediNexa Day 9 Database Model Documentation
+# MediNexa Emergency & Referral Database Model Documentation
 
 ## Entity Relationship Overview
 

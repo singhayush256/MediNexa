@@ -1,4 +1,4 @@
-# MediNexa Day 6 Database Admission Model Documentation
+# MediNexa Admission & Transfer Database Model Documentation
 
 ## Relational Schema
 

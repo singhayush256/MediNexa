@@ -1,8 +1,8 @@
-# MediNexa Day 3 Database ERD & Relationship Documentation
+# MediNexa Patient & Doctor Database ERD Documentation
 
 ## Overview
 
-The Day 3 database extension introduces multi-hospital organizations, clinical departments, patient demographic profiles, emergency contact records, doctor professional profiles, and medical specialties.
+This schema covers multi-hospital organizations, clinical departments, patient demographic profiles, emergency contact records, doctor professional profiles, and medical specialties.
 
 ---
 

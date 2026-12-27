@@ -1,53 +1,65 @@
 # MediNexa Live Bed Management Engine Architecture
 
-## 1. Controlled Bed Lifecycle State Machine
+## 1. Central Source of Truth & Hierarchy
 
+```text
+Organization -> Facility (ACTIVE) -> Department -> Ward -> Room -> Bed (isActive: true)
+  -> BedReservation / BedAssignment -> Admission
 ```
+
+- **Shared Read Contract:** `GET /api/v1/bed-availability/live` (`BedAvailabilityController` -> `BedService.getLiveBedAvailability`).
+- **Central Counts:** `totalBeds`, `availableBeds`, `occupiedBeds`, `reservedBeds`, `cleaningBeds`, `maintenanceBeds`, and `outOfServiceBeds` are computed directly from physical `Bed` records (`syncFacilityBedCounts`). External LocationIQ facilities are excluded from network bed totals.
+
+---
+
+## 2. Controlled Bed Lifecycle State Machine
+
+```text
 AVAILABLE
-  ├──> RESERVED (via POST /beds/:id/reserve)
-  ├──> OCCUPIED (via POST /beds/:id/assign - direct assignment)
-  └──> MAINTENANCE (via POST /beds/:id/maintenance)
+  ├──> RESERVED (POST /beds/:id/reserve)
+  ├──> OCCUPIED (POST /beds/:id/assign)
+  └──> MAINTENANCE (POST /beds/:id/maintenance)
 
 RESERVED
-  ├──> OCCUPIED (via POST /beds/:id/assign - converts reservation)
-  └──> AVAILABLE (via POST /beds/:id/cancel-reservation or expiration)
+  ├──> OCCUPIED (POST /beds/:id/assign)
+  └──> AVAILABLE (POST /beds/:id/cancel-reservation or reservation expiry)
 
 OCCUPIED
-  └──> CLEANING (via POST /beds/:id/release)
+  └──> CLEANING (POST /beds/:id/release or admission discharge)
 
 CLEANING
-  └──> AVAILABLE (via POST /beds/:id/clean)
+  └──> AVAILABLE (POST /beds/:id/clean)
 
 MAINTENANCE
-  ├──> AVAILABLE (via POST /beds/:id/maintenance/complete)
-  └──> OUT_OF_SERVICE (via POST /beds/:id/maintenance)
+  ├──> AVAILABLE (POST /beds/:id/maintenance/complete)
+  └──> OUT_OF_SERVICE (POST /beds/:id/maintenance)
 
 OUT_OF_SERVICE
-  └──> MAINTENANCE (via POST /beds/:id/maintenance)
+  └──> MAINTENANCE (POST /beds/:id/maintenance)
 ```
 
 ---
 
-## 2. Concurrency Control & Atomic Transactions
+## 3. Concurrency Control & Atomic Transactions
 
-To prevent double-booking when two users simultaneously reserve or assign the same bed:
+To prevent double-booking or state bypasses (e.g., jumping directly from `OCCUPIED` to `AVAILABLE` without `CLEANING`) under concurrent requests:
 
-1. **Interactive Transactions**: All multi-step updates are wrapped in `prisma.$transaction`.
-2. **Atomic Conditional Updates**:
+1. **Interactive Transactions:** All multi-step assignments, transfers, and releases execute inside `prisma.$transaction`.
+2. **Atomic Conditional Updates:**
 ```typescript
 const updated = await tx.bed.updateMany({
   where: { id: bedId, status: expectedPreviousStatus },
   data: { status: targetNewStatus },
 });
 if (updated.count === 0) {
-  throw new ConflictException("Bed status modified concurrently"); // 409 Conflict
+  throw new ConflictException('Bed status modified concurrently');
 }
 ```
-3. **Guaranteed Outcome**: In concurrent race conditions, exactly 1 request receives `200/201 Success` and the competing request receives `409 Conflict`.
+3. **Guaranteed Contention Outcome:** Under concurrent assignment/reservation contention, exactly one transaction succeeds and competing callers receive `409 Conflict`.
 
 ---
 
-## 3. Realtime Updates
+## 4. Real-Time Synchronization & Access Controls
 
-- WebSocket Gateway (`BedGateway`) emitting `bed.status.changed` events on namespace `/events`.
-- Events are scoped by `facilityId` to prevent cross-hospital data leakage.
+- **WebSocket Gateway:** `apps/api/src/bed/events/bed.gateway.ts` (`/events` namespace) emits sanitized, PHI-free `bed.status.changed` and `network.bed.availability.updated` broadcasts scoped to `facility_${facilityId}` and `network_bed_availability`.
+- **Write Guards:** `BedService` enforces facility isolation (`assertBedPermission`), blocks write operations when `user.isDemo === true`, and honors runtime `ManagerPermission` revocations (`BED_REGISTER`, `BED_RESERVE`, `BED_ASSIGN`, `BED_TRANSFER`, `BED_RELEASE`, `BED_CLEAN`, `BED_MAINTENANCE`, `BED_MAINTENANCE_RESTORE`).

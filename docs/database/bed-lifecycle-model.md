@@ -1,4 +1,4 @@
-# MediNexa Day 5 Database Bed Lifecycle Model Documentation
+# MediNexa Bed Lifecycle Database Model Documentation
 
 ## Entity Relationships Overview
 

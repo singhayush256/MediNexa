@@ -15,10 +15,10 @@ A connected healthcare management platform bringing patient services, clinical w
 [![TypeScript 5](https://img.shields.io/badge/TypeScript-5.4%20Strict-3178C6?style=flat-square&logo=typescript)](https://www.typescriptlang.org/)
 [![Socket.io](https://img.shields.io/badge/Socket.io-4.8%20Realtime-010101?style=flat-square&logo=socketdotio)](https://socket.io/)
 [![Supabase Storage](https://img.shields.io/badge/Storage-Supabase%20Private%20Vault-3ECF8E?style=flat-square&logo=supabase)](https://supabase.com/)
-[![Backend Tests](https://img.shields.io/badge/Tests-300%2F300%20Passing%20(100%25)-16A34A?style=flat-square)](#32-testing)
+[![Backend Tests](https://img.shields.io/badge/Tests-520%2F520%20Passing%20(100%25)-16A34A?style=flat-square)](#32-testing)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B.svg?style=flat-square)](LICENSE)
 
-[Live Application](https://medinexa-medicalweb.vercel.app) • [Patient Portal](https://medinexa-medicalweb.vercel.app/patient) • [Hospital Portal](https://medinexa-medicalweb.vercel.app/hospital) • [Live Bed Availability](https://medinexa-medicalweb.vercel.app/portal/live-beds) • [API Health](https://medinexa-duplicate-api.onrender.com/api/v1/health) • [Judge Walkthrough](#37-judge-demonstration-guide) • [Architecture](#14-system-architecture)
+[Live Application](https://medinexa-medicalweb.vercel.app) • [Patient Portal](https://medinexa-medicalweb.vercel.app/patient) • [Hospital Portal](https://medinexa-medicalweb.vercel.app/hospital) • [Live Bed Availability](https://medinexa-medicalweb.vercel.app/portal/live-beds) • [API Health](https://medinexa-duplicate-api.onrender.com/api/v1/health) • [Documentation Index](docs/README.md) • [Judge Walkthrough](#37-judge-demonstration-guide) • [Architecture](#14-system-architecture)
 
 </div>
 
@@ -649,7 +649,7 @@ MediNexa provides a simulated healthcare billing and checkout workflow:
 MediNexa-Duplicate/
 ├── apps/
 │   ├── web/                           # Next.js 14 App Router Frontend (Port 3000)
-│   │   ├── app/                       # 222 Static & Dynamic Prerendered Routes
+│   │   ├── app/                       # 226 Application Pages (Static & Dynamic Routes)
 │   │   │   ├── (auth)/                # Login, Register, 2FA TOTP Verification
 │   │   │   ├── patient/               # Patient Gateway Page
 │   │   │   ├── portal/                # Patient Health OS (Appointments, Beds, Records)
@@ -669,7 +669,7 @@ MediNexa-Duplicate/
 │       │   ├── storage/               # Supabase & Cloudflare R2 Providers
 │       │   ├── ai/                    # 4-Tier Resilient AI Provider & Safety Guards
 │       │   └── common/                # CORS, Domain Config, Guards, Interceptors
-│       └── test/                      # 300 Automated Unit & Integration Tests
+│       └── test/                      # 520 Automated Unit & Integration Tests
 ├── database/
 │   └── prisma/
 │       ├── schema.prisma              # 5,900+ LOC Enterprise Relational Schema
@@ -831,7 +831,7 @@ uvicorn main:app --port 8000 --reload
 MediNexa maintains strict test coverage across security, storage, AI resilience, and clinical workflows:
 
 ```bash
-# 1. Run all 300 backend unit & integration tests
+# 1. Run all 520 backend unit & integration tests
 npm test --workspace=@medinexa/api
 
 # 2. Run backend TypeScript typecheck
@@ -840,7 +840,7 @@ npm run typecheck --workspace=@medinexa/api
 # 3. Run frontend TypeScript typecheck
 npm run typecheck --workspace=@medinexa/web
 
-# 4. Run frontend production build (prerenders all 222 routes)
+# 4. Run frontend production build (builds all application routes)
 npm run build:web
 
 # 5. Run backend NestJS production build

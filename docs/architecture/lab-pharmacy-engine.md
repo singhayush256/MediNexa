@@ -1,8 +1,8 @@
-# MediNexa Day 8 Architecture — Laboratory & Pharmacy Subsystem Engine
+# MediNexa Laboratory & Pharmacy Subsystem Engine Architecture
 
 ## 1. Overview
 
-The **MediNexa Laboratory, Pharmacy, and Digital Prescription Engine** extends the Day 7 Clinical Encounter foundation by introducing multi-hospital lab orders, specimen tracking, result verification, medication catalog management, digital prescriptions, and pharmacy dispensing with strict concurrency protection.
+The **MediNexa Laboratory, Pharmacy, and Digital Prescription Engine** extends the Clinical Encounter foundation by introducing multi-hospital lab orders, specimen tracking, result verification, medication catalog management, digital prescriptions, and pharmacy dispensing with strict concurrency protection.
 
 ```
 Patient

@@ -3,7 +3,6 @@ import { STORAGE_PROVIDER_TOKEN } from './storage-provider.interface';
 import { DisabledStorageProvider } from './providers/disabled-storage.provider';
 import { LocalStorageProvider } from './providers/local-storage.provider';
 import { CloudflareR2Provider } from './providers/r2-storage.provider';
-import { AwsS3Provider } from './providers/s3-storage.provider';
 import { SupabaseStorageProvider } from './providers/supabase-storage.provider';
 
 /**

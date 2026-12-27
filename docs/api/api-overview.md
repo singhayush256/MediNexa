@@ -1,125 +1,39 @@
 # MediNexa API Overview & Standard Guidelines
 
-## Base API URL & Versioning
+## 1. Base API URL & Versioning
 
-- Base URL (Dev): `http://localhost:3001`
-- Versioning Strategy: URL Prefix `/api/v1`
-- Protocol: REST over HTTPS (HTTP for local dev)
-
----
-
-## Core Endpoints
-
-### 1. System Health (`GET /api/v1/health`)
-Provides service liveness and health status.
-
-#### Response (`200 OK`):
-```json
-{
-  "status": "ok",
-  "service": "MediNexa API",
-  "version": "1.0.0"
-}
-```
+- **Local Development:** `http://localhost:3001/api/v1`
+- **Production API Gateway:** `https://medinexa-duplicate-api.onrender.com/api/v1`
+- **Global Prefix:** `/api/v1` (configured via `API_PREFIX`)
+- **OpenAPI Specification:** `GET /api/v1/docs/openapi.json` (disabled in `NODE_ENV=production` unless `ENABLE_OPENAPI=true`)
 
 ---
 
-## Day 2 Authentication & Identity Endpoints (`/api/v1/auth/*`)
+## 2. Health & Readiness Endpoints
 
-### 2. User Registration (`POST /api/v1/auth/register`)
-Public self-registration for standard roles (`PATIENT`, `DOCTOR`, `NURSE`, `RECEPTIONIST`, `LAB_STAFF`, `PHARMACY_STAFF`, `AMBULANCE_DRIVER`).
-
-*Note*: Privileged administrative roles (`HOSPITAL_ADMIN`, `MEDINEXA_ADMIN`) are prohibited from public registration and return `400 Bad Request`.
-
-#### Request Body:
-```json
-{
-  "name": "Jane Doe",
-  "email": "jane.doe@medinexa.local",
-  "password": "Password123!",
-  "role": "DOCTOR"
-}
-```
-
-#### Response (`201 Created`):
-```json
-{
-  "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-  "user": {
-    "id": "u0a1b2c3-d4e5-6789-0123-456789abcdef",
-    "email": "jane.doe@medinexa.local",
-    "firstName": "Jane",
-    "lastName": "Doe",
-    "status": "ACTIVE",
-    "role": {
-      "code": "DOCTOR",
-      "name": "Doctor / Physician"
-    }
-  }
-}
-```
+- **Liveness (`GET /api/v1/health`, `GET /api/v1/health/liveness`):** Public process heartbeat and database status.
+- **Readiness (`GET /api/v1/health/ready`):** Validates PostgreSQL connectivity, configured Redis status, and private `supabase`/`r2` storage configuration; returns HTTP `503` (`status: 'not_ready'`) in production when mandatory dependencies are unconfigured or unreachable.
 
 ---
 
-### 3. User Login (`POST /api/v1/auth/login`)
-Authenticates active user credentials and returns a JWT access token.
+## 3. Authentication, Sessions & Onboarding (`/api/v1/auth/*`)
 
-#### Request Body:
-```json
-{
-  "email": "jane.doe@medinexa.local",
-  "password": "Password123!"
-}
-```
-
-#### Response (`200 OK`):
-```json
-{
-  "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-  "user": {
-    "id": "u0a1b2c3-d4e5-6789-0123-456789abcdef",
-    "email": "jane.doe@medinexa.local",
-    "status": "ACTIVE",
-    "role": {
-      "code": "DOCTOR"
-    }
-  }
-}
-```
+- **Patient Self-Registration:** `POST /api/v1/auth/register` (and TOTP setup flow `/auth/register-setup-totp` -> `/auth/register-verify-totp`) is restricted to `PATIENT` / `GUARDIAN`. Privileged or hospital staff self-registration is rejected (`403 Forbidden`).
+- **Staff Onboarding:** Employees (`DOCTOR`, `NURSE`, `RECEPTIONIST`, `LAB_STAFF`, `PHARMACY_STAFF`, `HOSPITAL_ADMIN`, `MANAGER`, etc.) are onboarded solely via single-use invitation codes (`GET /api/v1/auth/invitations/verify`, `POST /api/v1/auth/invitations/accept`).
+- **Login & MFA:** `POST /api/v1/auth/login` verifies credentials and triggers RFC 6238 TOTP verification (`POST /api/v1/auth/verify-totp`) when 2FA is active or enforced (`ENFORCE_PRIVILEGED_MFA`).
+- **Session Transport:** Issues `HttpOnly`, `SameSite=Lax` cookies (`medinexa_access_token`, `medinexa_refresh_token`) alongside JWT Bearer support, double-submit CSRF validation (`medinexa_csrf` + `X-CSRF-Token`) on cookie-authenticated mutations, and atomic refresh token rotation (`POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`).
+- **Profile & Preferences:** `GET /api/v1/auth/me`, `PATCH /api/v1/auth/me`, `POST/DELETE /api/v1/auth/me/photo`, `GET/PATCH /api/v1/auth/me/settings`.
 
 ---
 
-### 4. Authenticated User Profile (`GET /api/v1/auth/me`)
-Requires `Authorization: Bearer <token>` header. Returns current user details.
+## 4. Security & Validation Conventions
 
-#### Response (`200 OK`):
-```json
-{
-  "id": "u0a1b2c3-d4e5-6789-0123-456789abcdef",
-  "email": "jane.doe@medinexa.local",
-  "firstName": "Jane",
-  "lastName": "Doe",
-  "status": "ACTIVE",
-  "role": {
-    "code": "DOCTOR",
-    "name": "Doctor / Physician"
-  }
-}
-```
-
----
-
-### 5. User Logout (`POST /api/v1/auth/logout`)
-Requires `Authorization: Bearer <token>` header. Invalidates local session token.
-
----
-
-## Development / Test RBAC Endpoints
-
-- **`GET /api/v1/auth/test/patient`**: Allowed Roles: `PATIENT`, `MEDINEXA_ADMIN`.
-- **`GET /api/v1/auth/test/doctor`**: Allowed Roles: `DOCTOR`, `MEDINEXA_ADMIN`.
-- **`GET /api/v1/auth/test/admin`**: Allowed Roles: `HOSPITAL_ADMIN`, `MEDINEXA_ADMIN`.
-
-#### Error Behavior:
-- Unauthenticated Request -> `401 Unauthorized`
-- Unauthorized Role -> `403 Forbidden`
+- **Deny-by-Default Authorization:** Every protected controller enforces `JwtAuthGuard`, `RolesGuard`, `PermissionGuard`, and global `HospitalTenantGuard` (`scripts/verify-route-security.mjs` verifies all controllers).
+- **Strict DTO Validation:** Global `ValidationPipe` strips unknown properties (`whitelist: true`) and rejects unwhitelisted fields (`forbidNonWhitelisted: true`).
+- **Error Semantics:**
+  - `400 Bad Request` — Validation or missing explicit context
+  - `401 Unauthorized` — Missing, expired, or revoked authentication
+  - `403 Forbidden` — Role, permission, tenant, or resource ownership violation
+  - `409 Conflict` — Concurrency/state lock conflict (e.g., bed assignment, slot booking, duplicate email)
+  - `429 Too Many Requests` — Rate limit exceeded
+  - `503 Service Unavailable` — Fail-closed storage, scanner, or dependency outage
